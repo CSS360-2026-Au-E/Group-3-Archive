@@ -1,4 +1,4 @@
-// Slash commands /log, /clearlog, /summary and /find.
+// Slash commands /log, /clearlog, /summary, /ask and /find.
 // These only handle Discord input and output. The real work is done by
 // logsys/logStore.js (reading, clearing and searching logs) and
 // ollama/summarizer.js (summaries); replies are built by embeds.js, and error
@@ -28,6 +28,7 @@ const {
 } = require("discord.js");
 const { LogInputError } = require("./logsys/logStore");
 const { MAX_RANGE_DAYS } = require("./logsys/logUtils");
+const { askLogs, MAX_QUESTION_LENGTH } = require("./ollama/ask");
 const { summarizeLog, summarizeRange } = require("./ollama/summarizer");
 const { summaryToEmbed, findResultsEmbed } = require("./embeds");
 const { formatSlashError, sendCommandError, logCommandError } = require("./slashErrors");
@@ -47,7 +48,7 @@ const TEXT_CHANNEL_TYPES = [
 
 // ---------- Command definitions (what shows up in Discord's "/" menu) ----------
 
-// Shared by /log and /summary: "date" is the day, or the start of a range when "to" is set
+// Shared by /log, /summary and /ask: "date" is the day, or the start of a range when "to" is set
 const START_DATE_HELP = "YYYY-MM-DD, today, or yesterday (the start date if 'to' is set)";
 const END_DATE_HELP = `Optional end date, for a range of up to ${MAX_RANGE_DAYS} days`;
 
@@ -97,6 +98,22 @@ const summaryCommand = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages) // same as /log: it reveals log content
   .setDMPermission(false);
 
+const askCommand = new SlashCommandBuilder()
+  .setName("ask")
+  .setDescription("Ask a question about a channel's saved log")
+  .addStringOption((o) =>
+    o.setName("question").setDescription("Question about the log").setRequired(true)
+      .setMaxLength(MAX_QUESTION_LENGTH)
+  )
+  .addStringOption((o) => o.setName("date").setDescription(START_DATE_HELP).setRequired(true))
+  .addStringOption((o) => o.setName("to").setDescription(END_DATE_HELP))
+  .addChannelOption((o) =>
+    o.setName("channel").setDescription("Channel to search (defaults to this one)")
+      .addChannelTypes(...TEXT_CHANNEL_TYPES)
+  )
+  .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+  .setDMPermission(false);
+
 const findCommand = new SlashCommandBuilder()
   .setName("find")
   .setDescription("List the dates a topic was talked about in the saved logs")
@@ -126,7 +143,7 @@ function pickChannel(interaction) {
   return canSee ? channel : null;
 }
 
-// Read the logs a /log or /summary command asked for: one day, or a range when
+// Read the logs a /log, /summary or /ask command asked for: one day, or a range when
 // the "to" option is filled in. Returns either { empty: "message to show" } or:
 //   {
 //     channelName, count, text,
@@ -300,6 +317,42 @@ function visibleChannels(interaction) {
   );
 }
 
+async function handleAsk(interaction, store) {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages)) {
+    return interaction.editReply("You need Manage Messages to use /ask.");
+  }
+  const question = interaction.options.getString("question")?.trim();
+  if (!question) return interaction.editReply("Enter a question about the log.");
+  if (question.length > MAX_QUESTION_LENGTH) {
+    return interaction.editReply(`Keep your question to ${MAX_QUESTION_LENGTH} characters or fewer.`);
+  }
+
+  const channel = pickChannel(interaction);
+  if (!channel) return interaction.editReply("Channel not found.");
+  const logs = await readRequestedLogs(interaction, store, channel);
+  if (logs.empty) return interaction.editReply(logs.empty);
+
+  const days = logs.range?.days ?? [{ date: logs.period, text: logs.text }];
+  const result = await askLogs(question, days, {
+    guildName: interaction.guild.name,
+    channelName: logs.channelName,
+  });
+  if (result.status === "empty") {
+    return interaction.editReply(`No human messages were logged in #${logs.channelName} ${logs.when}.`);
+  }
+  if (result.status === "off_topic") return interaction.editReply("Ask a question about what was said in the log.");
+  if (result.status === "not_found") {
+    return interaction.editReply(`I couldn't find that in the log for ${logs.period}.`);
+  }
+
+  const sources = result.sources.map(({ author, date, time }) => `- ${escapeMarkdown(author)} · ${date} ${time}`);
+  const description = `${escapeMarkdown(result.answer)}\n\n**Sources in /log**\n${sources.join("\n")}`;
+  const embed = new EmbedBuilder()
+    .setTitle(`#${logs.channelName} · ${logs.period}`)
+    .setDescription(description);
+  return interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
+}
+
 async function handleFind(interaction, store) {
   const topic = interaction.options.getString("topic");
 
@@ -332,6 +385,7 @@ const handlers = {
   log: handleLog,
   clearlog: handleClearLog,
   summary: handleSummary,
+  ask: handleAsk,
   find: handleFind,
 };
 
@@ -364,7 +418,7 @@ function registerSlashCommands(client, store) {
 
 // Definitions are exported for deploy-commands.js
 module.exports = {
-  commands: [logCommand, clearLogCommand, summaryCommand, findCommand],
+  commands: [logCommand, clearLogCommand, summaryCommand, askCommand, findCommand],
   registerSlashCommands,
   formatSlashError,
 };
