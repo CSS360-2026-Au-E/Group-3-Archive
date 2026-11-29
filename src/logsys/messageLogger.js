@@ -7,7 +7,7 @@
 //   logs/2026-10-29.txt
 //
 // Usage (in bot.js):
-//   const registerMessageLogger = require("./logsys/messageLogger");
+//   import registerMessageLogger from "./logsys/messageLogger.js";
 //   registerMessageLogger(client, LOG_OPTIONS);
 //
 // Requires the GuildMessages and MessageContent intents on the client.
@@ -15,26 +15,8 @@
 const fs = require("fs");
 const path = require("path");
 const { Events } = require("discord.js");
-const { safeName, dateStamp, timeStamp } = require("./logUtils");
-
-function formatMessage(message) {
-  const d = message.createdAt;
-  const where = message.guild
-    ? `${message.guild.name} #${message.channel.name}`
-    : "DM";
-  const author = `${message.author.tag}${message.author.bot ? " [BOT]" : ""}`;
-
-  // Keep multi-line messages readable by indenting continuation lines
-  let text = (message.content || "").replace(/\n/g, "\n    ");
-
-  const extras = [];
-  if (message.attachments.size) extras.push(...message.attachments.map((a) => `[attachment] ${a.name} ${a.url}`));
-  if (message.embeds.length) extras.push(`[${message.embeds.length} embed(s)]`);
-  if (message.stickers.size) extras.push(...message.stickers.map((s) => `[sticker] ${s.name}`));
-  if (extras.length) text += (text ? "\n    " : "") + extras.join("\n    ");
-
-  return `[${dateStamp(d)} ${timeStamp(d)}] [${where}] ${author}: ${text}\n`;
-}
+const { safeName, dateStamp } = require("./logUtils");
+const { formatMessage } = require("./logFormat");
 
 function filePathFor(message, logDir, splitByChannel) {
   const file = `${dateStamp(message.createdAt)}.txt`;
@@ -45,11 +27,22 @@ function filePathFor(message, logDir, splitByChannel) {
   return path.join(logDir, server, channel, file);
 }
 
-module.exports = function registerMessageLogger(client, options = {}) {
+// Every write to a log file goes through this one queue, so writes happen one at
+// a time in order. The live logger and recentLoader.js both use it, which means
+// the loader can safely rewrite a day's file while new messages are arriving.
+let writeQueue = Promise.resolve();
+
+// Run `task` (an async function) after every write queued before it.
+// Returns a promise for the task's result; a failed task doesn't stop later ones.
+function queueLogWrite(task) {
+  const run = writeQueue.then(task);
+  writeQueue = run.catch(() => {});
+  return run;
+}
+
+function registerMessageLogger(client, options = {}) {
   const { logDir = "logs", splitByChannel = true, includeBots = true } = options;
 
-  // Writes are chained so lines always land in the order messages arrived
-  let queue = Promise.resolve();
   const createdDirs = new Set();
 
   // Run after client sends message
@@ -59,21 +52,28 @@ module.exports = function registerMessageLogger(client, options = {}) {
     const filePath = filePathFor(message, logDir, splitByChannel);
     const line = formatMessage(message);
 
-    queue = queue
-      .then(async () => {
-        // Create the folder the first time it's needed (the file itself is created by appendFile)
-        const dir = path.dirname(filePath);
-        if (!createdDirs.has(dir)) {
-          await fs.promises.mkdir(dir, { recursive: true });
-          createdDirs.add(dir);
-        }
-        await fs.promises.appendFile(filePath, line, "utf8");
-      })
-      .catch((err) => console.error("Message log write failed:", err));
+    queueLogWrite(async () => {
+      // Create the folder the first time it's needed (the file itself is created by appendFile)
+      const dir = path.dirname(filePath);
+      if (!createdDirs.has(dir)) {
+        await fs.promises.mkdir(dir, { recursive: true });
+        createdDirs.add(dir);
+      }
+      await fs.promises.appendFile(filePath, line, "utf8");
+    }).catch((err) => console.error("Message log write failed:", err));
   });
 
   // Console setup message
   console.log(
     `Message logger on: ${path.resolve(logDir)} (${splitByChannel ? "per channel" : "all channels"}, one file per day)`
   );
-};
+}
+
+// The default export stays the same, so `require("./logsys/messageLogger")` and
+// `import registerMessageLogger from ...` keep working. filePathFor and the write
+// queue are also exported so recentLoader.js files old messages the same way.
+// formatMessage now lives in logFormat.js; it is re-exported here so older code still works.
+module.exports = registerMessageLogger;
+module.exports.formatMessage = formatMessage;
+module.exports.filePathFor = filePathFor;
+module.exports.queueLogWrite = queueLogWrite;
