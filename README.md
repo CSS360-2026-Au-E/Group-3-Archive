@@ -98,10 +98,6 @@ Dates can be `YYYY-MM-DD`, `today`, or `yesterday`. For `/log` and `/summary`,
 provide `to` to select an inclusive range of up to seven days. If `channel` is
 omitted, the command uses the channel where it was run. `/clearlog` affects one
 date only; without `confirm: True`, it previews the deletion.
-`/find` searches all saved logs, not just seven days. Matching ignores case and
-looks for whole words or phrases, so `log` does not match `blog`. Bot messages
-are skipped. Results show the newest 15 matching dates, with message counts per
-channel and a sample message.
 
 ## Development and tests
 
