@@ -1,9 +1,9 @@
 import { ChannelType, PermissionFlagsBits, userMention } from "discord.js";
+import { getConfig } from "../config.js";
 
-// Optional: a preferred welcome channel name from .env. If it's missing or not
-// found, the bot falls back to the server's system channel, then to the first
-// text channel it can post in.
-const CHANNEL_NAME = process.env.CHANNEL_NAME;
+// Optional: a preferred welcome channel name (CHANNEL_NAME in .env). If it's
+// missing or not found, the bot falls back to the server's system channel, then
+// to the first text channel it can post in.
 
 // Can the bot actually see and post in this channel?
 function canPost(channel, me) {
@@ -16,9 +16,10 @@ function canPost(channel, me) {
 // Pick where to greet: preferred name -> system channel -> first postable text channel
 function findWelcomeChannel(guild) {
   const me = guild.members.me;
+  const { channelName } = getConfig();
 
-  if (CHANNEL_NAME) {
-    const named = guild.channels.cache.find((c) => c.name === CHANNEL_NAME);
+  if (channelName) {
+    const named = guild.channels.cache.find((c) => c.name === channelName);
     if (canPost(named, me)) return named;
   }
 

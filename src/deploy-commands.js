@@ -13,10 +13,12 @@
 require("dotenv").config();
 const { REST, Routes } = require("discord.js");
 const { commands } = require("./slashCommands");
+const { getConfig, checkConfig } = require("./config");
 
-const { TOKEN, CLIENT_ID, GUILD_ID } = process.env;
-if (!TOKEN || !CLIENT_ID) {
-  console.error("Set TOKEN and CLIENT_ID in .env first.");
+const { token: TOKEN, clientId: CLIENT_ID, guildId: GUILD_ID } = getConfig();
+const { errors } = checkConfig(getConfig(), { needClientId: true });
+if (errors.length) {
+  for (const error of errors) console.error(error);
   process.exit(1);
 }
 
@@ -35,4 +37,4 @@ const rest = new REST().setToken(TOKEN);
     console.error("Failed to register commands:", err);
     process.exit(1);
   }
-})();
+})();
