@@ -1,6 +1,8 @@
-// Slash commands /log, /clearlog and /summary.
-// These only handle Discord input and output - the real work is done by
-// logsys/logStore.js (reading and clearing logs) and ollama/summarizer.js (summaries).
+// Slash commands /log, /clearlog, /summary and /find.
+// These only handle Discord input and output. The real work is done by
+// logsys/logStore.js (reading, clearing and searching logs) and
+// ollama/summarizer.js (summaries); replies are built by embeds.js, and error
+// messages come from slashErrors.js.
 //
 //   /log      date [to] [channel]           one day, or a range of up to 7 days
 //   /clearlog date [channel] [confirm]      one day only
@@ -26,11 +28,12 @@ const {
 } = require("discord.js");
 const { LogInputError } = require("./logsys/logStore");
 const { MAX_RANGE_DAYS } = require("./logsys/logUtils");
-const { summarizeLog, summarizeRange, summaryToEmbed, SummaryError } = require("./ollama/summarizer");
+const { summarizeLog, summarizeRange } = require("./ollama/summarizer");
+const { summaryToEmbed, findResultsEmbed } = require("./embeds");
+const { formatSlashError, sendCommandError, logCommandError } = require("./slashErrors");
 
 const CHAT_LIMIT = 1800; // print in chat below this many characters, attach above
 const UPLOAD_LIMIT = 10 * 1024 * 1024; // Discord's default upload limit (10 MB)
-const SUMMARY_LOCK_TTL_MS = 10 * 60 * 1000;
 
 // Channel types that have text chat
 const TEXT_CHANNEL_TYPES = [
@@ -228,25 +231,12 @@ async function handleClearLog(interaction, store) {
   );
 }
 
-// One summary per channel/date request, so unrelated channels can still summarize.
-const summaryLocks = new Map();
-
-function getSummaryLockKey(interaction) {
-  const date = interaction.options.getString("date");
-  const to = interaction.options.getString("to") || "";
-  return `${interaction.guildId}:${interaction.channelId}:${date}:${to}`;
-}
-
-function acquireSummaryLock(key) {
-  const current = summaryLocks.get(key);
-  if (current && Date.now() - current.startedAt < SUMMARY_LOCK_TTL_MS) return false;
-  summaryLocks.set(key, { startedAt: Date.now() });
-  return true;
-}
-
-function releaseSummaryLock(key) {
-  summaryLocks.delete(key);
-}
+// Requests being summarized right now, so the same summary isn't made twice at
+// once. The key is the channel being summarized plus the resolved dates, so
+// "today" and "2026-11-28" count as the same request. A request stays locked
+// until its summary finishes (or fails). How many different summaries can run
+// at once is limited separately, next to the Ollama code (OLLAMA_MAX_CONCURRENT).
+const summariesInProgress = new Set();
 
 async function handleSummary(interaction, store) {
   const channel = pickChannel(interaction);
@@ -255,10 +245,12 @@ async function handleSummary(interaction, store) {
   const logs = await readRequestedLogs(interaction, store, channel);
   if (logs.empty) return interaction.editReply(logs.empty);
 
-  const lockKey = getSummaryLockKey(interaction);
-  if (!acquireSummaryLock(lockKey)) {
-    return interaction.editReply("Another summary is in progress. Try again in a minute.");
+  // logs.fileTag is the resolved date or range, e.g. "2026-11-28" or "2026-11-01_to_2026-11-07"
+  const lockKey = `${interaction.guildId}:${channel.id}:${logs.fileTag}`;
+  if (summariesInProgress.has(lockKey)) {
+    return interaction.editReply("That summary is already being made. Try again when it's done.");
   }
+  summariesInProgress.add(lockKey);
 
   try {
     await interaction.editReply(`Summarizing ${logs.count} message(s) from #${logs.channelName} ${logs.when}…`);
@@ -273,12 +265,18 @@ async function handleSummary(interaction, store) {
 
     const summary = logs.range
       ? await summarizeRange(logs.range.days, {
+          guildName: interaction.guild.name,
           channelName: logs.channelName,
           from: logs.range.from,
           to: logs.range.to,
           onProgress,
         })
-      : await summarizeLog(logs.text, { channelName: logs.channelName, date: logs.period, onProgress });
+      : await summarizeLog(logs.text, {
+          guildName: interaction.guild.name,
+          channelName: logs.channelName,
+          date: logs.period,
+          onProgress,
+        });
 
     if (!summary) {
       return interaction.editReply(`Only bot messages were logged in #${logs.channelName} ${logs.when}.`);
@@ -287,12 +285,9 @@ async function handleSummary(interaction, store) {
     const embed = new EmbedBuilder(summaryToEmbed(summary, { channelName: logs.channelName, date: logs.period }));
     return interaction.editReply({ content: "", embeds: [embed], allowedMentions: { parse: [] } });
   } finally {
-    releaseSummaryLock(lockKey);
+    summariesInProgress.delete(lockKey);
   }
 }
-
-// Most dates listed in one /find reply (an embed description holds 4096 characters)
-const FIND_MAX_DATES = 15;
 
 // Every text channel in the server the user can see. Private threads are left
 // out, since seeing the parent channel doesn't mean you're in the thread.
@@ -328,30 +323,7 @@ async function handleFind(interaction, store) {
     );
   }
 
-  // One entry per date, newest first:
-  //   **2026-11-05** · 3 message(s) · #general (2), #dev (1)
-  //   > noah: ollama timed out
-  const entries = result.dates.slice(0, FIND_MAX_DATES).map((day) => {
-    const where = day.channels.map((c) => `#${c.channelName} (${c.hits})`).join(", ");
-    const { author, text } = day.channels[0].sample;
-    return `**${day.date}** · ${day.hits} message(s) · ${where}\n> ${escapeMarkdown(author)}: ${escapeMarkdown(text)}`;
-  });
-
-  // Drop entries from the end if a lot of channels made it too long for one embed
-  let description = entries.join("\n\n");
-  while (description.length > 4000 && entries.length > 1) {
-    entries.pop();
-    description = entries.join("\n\n");
-  }
-
-  const shown = entries.length < result.dates.length ? ` · showing the newest ${entries.length}` : "";
-  const embed = new EmbedBuilder()
-    .setTitle(`"${result.topic}" came up on ${result.dates.length} day(s)`.slice(0, 256))
-    .setDescription(description)
-    .setFooter({
-      text: `${result.totalHits} message(s) in ${scope}, ${result.daysSearched} day(s) of logs searched${shown}. Use /log or /summary on a date for details.`,
-    });
-
+  const embed = new EmbedBuilder(findResultsEmbed(result, scope));
   return interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
 }
 
@@ -362,54 +334,6 @@ const handlers = {
   summary: handleSummary,
   find: handleFind,
 };
-
-function formatSlashError(err, commandName) {
-  if (err instanceof LogInputError) return err.message;
-
-  if (err instanceof SummaryError) {
-    if (/unavailable|reach Ollama|ECONN/i.test(err.message)) {
-      return "⚠️ **The summary service is unavailable**\nThe local model is not responding. Try again in a minute.";
-    }
-    if (/too long|timed out/i.test(err.message)) {
-      return "⚠️ **The summary timed out**\nTry a shorter date range or try again in a minute.";
-    }
-    if (/unreadable|invalid|JSON/i.test(err.message)) {
-      return "⚠️ **The model returned an unreadable result**\nThe bot could not safely use it. Try again.";
-    }
-    return "⚠️ **Couldn't summarize**\nThe summary service could not complete this request. Try again or contact an administrator.";
-  }
-
-  if (err?.code === "ENOENT") {
-    return "⚠️ **Logs could not be found**\nNo saved log file was available, or it has moved. Ask an administrator to check the log storage.";
-  }
-  if (err?.code === "EACCES" || err?.code === "EPERM") {
-    return "⚠️ **Log access was denied**\nThe bot cannot read or update the log files. An administrator needs to check file permissions.";
-  }
-  if (err?.code === "ENOSPC") {
-    return "⚠️ **Log storage is full**\nAn administrator needs to free storage before logs can be updated.";
-  }
-  if (err?.code === 10062 || /Unknown interaction/i.test(err?.message || "")) {
-    return null;
-  }
-  if (err?.code === 50013 || /Missing Permissions/i.test(err?.message || "")) {
-    return "⚠️ **Discord permission denied**\nThe bot needs permission to view this channel or send attachments.";
-  }
-
-  return "⚠️ **Something went wrong**\nThe request could not be completed. Please try again. If it continues, contact an administrator.";
-}
-
-async function sendCommandError(interaction, message) {
-  if (!message) return;
-  try {
-    if (interaction.deferred || interaction.replied) {
-      await interaction.editReply(message);
-    } else {
-      await interaction.reply({ content: message, ephemeral: true });
-    }
-  } catch (err) {
-    console.error(`[slash] Failed to send error response for /${interaction.commandName}:`, err);
-  }
-}
 
 function registerSlashCommands(client, store) {
   client.on(Events.InteractionCreate, async (interaction) => {
@@ -428,11 +352,10 @@ function registerSlashCommands(client, store) {
     try {
       // Reply privately (only the requester sees it) and buy time past Discord's 3-second limit
       await interaction.deferReply({ ephemeral: true });
-	  // Register commands defined here
       await handler(interaction, store);
     } catch (err) {
-      console.error(`[slash] /${interaction.commandName} failed:`, err);
-      await sendCommandError(interaction, formatSlashError(err, interaction.commandName));
+      logCommandError(interaction.commandName, err);
+      await sendCommandError(interaction, formatSlashError(err));
     }
   });
 

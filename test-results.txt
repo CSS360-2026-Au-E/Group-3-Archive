@@ -1,0 +1,161 @@
+
+> archivebot@1.0.0 test
+> mocha -r esbuild-runner/register ./tests/*.spec.js --exit
+
+
+
+  Settings (config.js)
+    getConfig
+      ✔ uses defaults for optional settings
+      ✔ reads values from the environment
+      ✔ keeps numbers within sensible limits
+      ✔ treats blank values as not set
+    checkConfig
+      ✔ reports a missing token as an error
+      ✔ warns that /summary won't work without OLLAMA_MODEL
+      ✔ needs CLIENT_ID only for deploying commands
+
+  /find with spaces in channel names
+    ✔ finds messages in a thread and a voice channel
+
+  /find reply (embeds.findResultsEmbed)
+    ✔ lists each date with a sample and escapes Markdown in it
+    ✔ shows at most 15 dates and says so
+
+  Log format (logFormat.js)
+    formatMessage
+      ✔ writes one line with the time, channel, author and text
+      ✔ indents extra lines and attachments
+      ✔ marks bot authors
+    splitLogEntries and countEntries
+      ✔ keeps indented lines with the message above and drops blank lines
+      ✔ counts one message per entry
+    splitChannelEntries
+      ✔ separates one channel's entries from a shared daily file
+    parseEntry
+      ✔ reads the parts of an entry
+      ✔ reads channel names with spaces, as threads and voice channels can have
+      ✔ reads server names with brackets
+      ✔ reads any names exactly when the server and channel are given
+      ✔ joins extra lines into the text and flags bots
+      ✔ reads direct messages
+      ✔ returns null for text that isn't a log entry
+    entryTime and entryKey
+      ✔ reads the timestamp at the start of an entry
+      ✔ ignores the changing parameters on attachment links
+      ✔ tells apart different messages sent in the same second
+    mergeLogEntries
+      ✔ inserts new messages in time order
+      ✔ skips messages that are already in the file
+      ✔ skips duplicates within the new messages
+      ✔ creates the text for a new file
+
+  Logging smoke test
+Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-fafRjf (per channel, one file per day)
+    ✔ should log a Discord message and retrieve it (61ms)
+    ✔ should retrieve a date range and clear a log
+
+  /find text search (logSearch.js)
+    splitMessages
+      ✔ keeps indented continuation lines with the message above
+    parseMessage
+      ✔ reads the author and text
+      ✔ flags bot messages
+      ✔ handles server names with brackets
+      ✔ returns null for lines in another format
+    topicRegex
+      ✔ matches whole words, ignoring case
+      ✔ matches phrases across any spacing
+      ✔ treats regex characters as plain text
+      ✔ returns null for an empty topic
+    searchText
+      ✔ counts matching messages and skips bot messages
+      ✔ searches continuation lines too
+      ✔ doesn't match author or channel names
+      ✔ returns null when nothing matches
+
+  /find log search (logStore.searchLogs)
+    ✔ lists a channel's dates oldest first, ignoring other files
+    ✔ returns no dates for a channel with no logs
+    ✔ finds a topic across channels, newest date first
+    ✔ ignores the bot's own messages
+    ✔ only searches a duplicated channel name once
+    ✔ rejects an empty topic
+
+  Fuzz testing - safeName()
+    ✔ should always return a non-empty string
+    ✔ should replace unsafe filename characters
+    ✔ should not return directory traversal names
+
+  Log utility unit tests
+    ✔ formats a date as YYYY-MM-DD
+    ✔ formats a time as HH:MM:SS
+    ✔ rejects impossible calendar dates
+    ✔ returns every date in a range, including both endpoints
+
+  Recent message loader (recentLoader.js)
+    readLoaderSettings
+      ✔ is off unless LOAD_RECENT_MESSAGES is true
+      ✔ uses defaults and keeps numbers within limits
+    readableChannels
+      ✔ includes active threads and leaves out channels the bot can't read
+    fetchRecentMessages
+      ✔ pages back through history and returns messages oldest first
+      ✔ stops at messages older than the cutoff
+      ✔ stops at the per-channel limit and says so
+    loadRecentMessages
+      ✔ adds missing messages in time order without duplicating logged ones
+      ✔ adds nothing when run a second time
+      ✔ puts each message in its own day's file
+      ✔ skips a channel that fails and still loads the others
+      ✔ leaves out bot messages when includeBots is false
+      ✔ doesn't lose a live message that arrives while it is loading
+    registerRecentLoader
+      ✔ does nothing when turned off
+      ✔ runs once when the bot is ready when turned on
+
+  Slash command error messages
+    ✔ shows invalid input without a generic failure
+    ✔ shows a retryable summary-service message
+    ✔ does not expose an expired Discord interaction
+    ✔ shows actionable file permission guidance
+    ✔ shows actionable storage guidance
+
+  Error messages by kind (slashErrors.js)
+    ✔ gives the right message for a "unavailable" summary error
+    ✔ gives the right message for a "timeout" summary error
+    ✔ gives the right message for a "busy" summary error
+    ✔ gives the right message for a "bad_output" summary error
+    ✔ gives the right message for a "config" summary error
+    ✔ gives the right message for a "http" summary error
+    ✔ chooses by kind, not by the words in the message
+    ✔ keeps technical details out of the user's message
+    ✔ sends nothing when Discord's 15-minute reply window has passed
+
+  Summarizer (summarizer.js)
+    chat
+      ✔ sends the request to Ollama's /api/chat endpoint
+    error kinds
+      ✔ reports "unavailable" when Ollama is not running
+      ✔ reports "timeout" when the model takes too long
+      ✔ reports "http" when the model isn't pulled (HTTP 404)
+      ✔ reports "bad_output" when the reply is empty
+      ✔ reports "bad_output" when the reply isn't JSON
+      ✔ reports "config" without calling Ollama when OLLAMA_MODEL is missing
+      ✔ puts the model name in the details of a 404 error, not the user message
+      ✔ retries once after an unreadable reply
+    time limit
+      ✔ stops before calling Ollama if the deadline has passed
+      ✔ doesn't start another part once the deadline is reached (163ms)
+      ✔ never lets one model call run past the deadline
+    one summary at a time
+      ✔ reports "busy" while another summary is using the model, then works again
+      ✔ allows more at once when OLLAMA_MAX_CONCURRENT is raised
+      ✔ frees the slot when a summary fails
+    reading the log
+      ✔ reads messages from channels with spaces in their names
+      ✔ leaves bot messages out of what the model sees
+
+
+  103 passing (349ms)
+

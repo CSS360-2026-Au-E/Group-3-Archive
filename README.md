@@ -52,13 +52,32 @@ needed to view channels, send messages, and attach files.
    OLLAMA_MODEL=your_pulled_model
    OLLAMA_NUM_CTX=8192
    SUMMARY_CHUNK_CHARS=12000
+   OLLAMA_MAX_CONCURRENT=1
+   SUMMARY_TIME_LIMIT_SECONDS=720
+   LOAD_RECENT_MESSAGES=false
+   LOAD_RECENT_DAYS=1
+   LOAD_RECENT_MAX_PER_CHANNEL=2000
    ```
 
    `OLLAMA_URL` defaults to `http://127.0.0.1:11434` if omitted; it accepts
    either the Ollama base URL or the full `/api/chat` endpoint. The context
-   and chunk-size settings are optional. `GUILD_ID` is optional and registers
+   and chunk-size settings are optional. `OLLAMA_MAX_CONCURRENT` (default 1)
+   is how many summaries can use the model at once; others are told the
+   service is busy. `SUMMARY_TIME_LIMIT_SECONDS` (default 720, at most 840)
+   stops a summary before Discord's 15-minute reply window closes, so the user
+   gets a "timed out" message instead of no answer. All settings are read in
+   `src/config.js`; the bot stops at startup if `TOKEN` is missing and warns
+   if `OLLAMA_MODEL` is missing. `GUILD_ID` is optional and registers
    commands to one test server instead of globally. `CHANNEL_NAME` is optional
    and selects the preferred welcome channel.
+
+   To fill in messages sent while the bot was offline, set
+   `LOAD_RECENT_MESSAGES=true`. On startup the bot then reads the last
+   `LOAD_RECENT_DAYS` days (default 1, up to 30) from every channel and active
+   thread it can read, and adds any messages that aren't logged yet, in time
+   order and without duplicates. `LOAD_RECENT_MAX_PER_CHANNEL` (default 2000)
+   limits how many messages it reads per channel. The bot needs **Read Message
+   History** in a channel to load its messages.
 
 3. Start Ollama and pull the model named in `OLLAMA_MODEL`. For example:
 

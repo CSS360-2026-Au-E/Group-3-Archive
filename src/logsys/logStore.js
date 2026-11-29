@@ -25,32 +25,10 @@ const path = require("path");
 const { safeName, parseDate, getDateRange, DateRangeError } = require("./logUtils");
 
 const { topicRegex, searchText } = require("./logSearch");
+const { countEntries: countMessages, splitChannelEntries: splitChannelLines } = require("./logFormat");
 
 // Log files are named YYYY-MM-DD.txt
 const DATE_FILE = /^(\d{4}-\d{2}-\d{2})\.txt$/;
-
-// Count messages in a log (each message starts with "[timestamp]")
-function countMessages(text) {
-  return text.split("\n").filter((line) => line.startsWith("[")).length;
-}
-
-// Split a shared (all-channels) log into one channel's lines and everything else.
-// Indented continuation lines stay with the message above them.
-function splitChannelLines(text, guildName, channelName) {
-  const tag = `[${guildName} #${channelName}] `;
-  const match = [];
-  const rest = [];
-  let isMatch = false;
-  for (const line of text.split("\n")) {
-    if (line.startsWith("[")) {
-      const afterTime = line.slice(line.indexOf("] ") + 2);
-      isMatch = afterTime.startsWith(tag);
-    }
-    if (!line) continue;
-    (isMatch ? match : rest).push(line);
-  }
-  return { match: match.join("\n"), rest: rest.join("\n") };
-}
 
 // Error thrown for bad input, so callers can tell it apart from file system errors
 class LogInputError extends Error {}
@@ -252,7 +230,9 @@ module.exports = function createLogStore(options = {}) {
         if (!log) continue;
         daysSearched++;
 
-        const found = searchText(log.text, regex);
+        // Passing the names lets the search read lines from any channel exactly,
+        // including threads and voice channels whose names contain spaces
+        const found = searchText(log.text, regex, { guildName: log.guildName, channelName: log.channelName });
         if (!found) continue;
         totalHits += found.hits;
 

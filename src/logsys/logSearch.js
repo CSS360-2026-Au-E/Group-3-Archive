@@ -5,31 +5,30 @@
 //   const result = searchText(log.text, "ollama");
 //   // -> { hits: 3, sample: { author: "noah", text: "ollama needs 127.0.0.1" } } or null
 
+const { splitLogEntries, parseEntry } = require("./logFormat");
+
 // Longest sample message shown in /find results
 const SAMPLE_LENGTH = 100;
 
-// Split a day's log text into one string per message. Each message starts with
-// "[timestamp]"; indented continuation lines belong to the message above.
+// Split a day's log text into one string per message, with continuation lines
+// joined by "\n" and their indentation removed. (Entry splitting itself lives in
+// logFormat.js, shared with the rest of the bot.)
 function splitMessages(text) {
-  const messages = [];
-  for (const line of text.split("\n")) {
-    if (line.startsWith("[")) messages.push(line);
-    else if (line.trim() && messages.length) messages[messages.length - 1] += "\n" + line.trim();
-  }
-  return messages;
+  return splitLogEntries(text).map((entry) =>
+    entry
+      .split("\n")
+      .map((line, i) => (i ? line.trim() : line))
+      .join("\n")
+  );
 }
 
-// Pull the author and message text out of one log line, written by messageLogger as:
-//   [2026-11-05 14:03:22] [Server Name #channel] author [BOT]: message text
-// Channel names can't contain spaces or "]", so " #channel] " marks the end of
-// the location part even if the server name has brackets in it.
-// Returns { author, isBot, text }, or null if the line isn't in that format.
-const LINE_FORMAT = /^\[[^\]]*\] \[(?:.*? #[^\s\]]*|DM)\] (.+?)( \[BOT\])?: ([\s\S]*)$/;
-
-function parseMessage(message) {
-  const m = LINE_FORMAT.exec(message);
-  if (!m) return null;
-  return { author: m[1], isBot: Boolean(m[2]), text: m[3] };
+// Pull the author and message text out of one message.
+// Returns { author, isBot, text }, or null if it isn't in the log format.
+// Pass `where` = { guildName, channelName } when known, so channel names with
+// spaces (threads, voice channels) are read exactly; see logFormat.parseEntry().
+function parseMessage(message, where) {
+  const entry = parseEntry(message, where);
+  return entry ? { author: entry.author, isBot: entry.isBot, text: entry.text } : null;
 }
 
 // Build a case-insensitive regex for the topic that matches it as a whole word
@@ -55,16 +54,18 @@ function shorten(text, max = SAMPLE_LENGTH) {
  * Bot messages are skipped (the bot's own replies would otherwise match), and only
  * the message text is searched - not timestamps, channel names, or author names.
  * `topic` can be a string or a regex from topicRegex().
+ * `where` = { guildName, channelName } is optional; logStore passes it so lines
+ * from channels with spaces in their names are read correctly.
  * Returns { hits, sample: { author, text } } for the first match, or null if there are none.
  */
-function searchText(text, topic) {
+function searchText(text, topic, where = {}) {
   const regex = topic instanceof RegExp ? topic : topicRegex(topic);
   if (!regex || !text) return null;
 
   let hits = 0;
   let sample = null;
   for (const raw of splitMessages(text)) {
-    const msg = parseMessage(raw);
+    const msg = parseMessage(raw, where);
     if (!msg || msg.isBot || !regex.test(msg.text)) continue;
     hits++;
     if (!sample) sample = { author: msg.author, text: shorten(msg.text) };
@@ -72,4 +73,4 @@ function searchText(text, topic) {
   return hits ? { hits, sample } : null;
 }
 
-module.exports = { splitMessages, parseMessage, topicRegex, searchText, shorten, SAMPLE_LENGTH };
+module.exports = { splitMessages, parseMessage, topicRegex, searchText, shorten, SAMPLE_LENGTH };
