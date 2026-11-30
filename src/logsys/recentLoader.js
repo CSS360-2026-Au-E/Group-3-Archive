@@ -152,7 +152,14 @@ async function loadRecentMessages(client, options = {}) {
   const days = options.days ?? DEFAULT_DAYS;
   const maxPerChannel = options.maxPerChannel ?? DEFAULT_MAX_PER_CHANNEL;
   const started = Date.now();
-  const sinceMs = (options.now ?? started) - days * 24 * 60 * 60 * 1000;
+  const now = new Date(options.now ?? started);
+  const cutoff = new Date(Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate()
+  ));
+  cutoff.setUTCDate(cutoff.getUTCDate() - (days - 1));
+  const sinceMs = cutoff.getTime();
   const stats = { channels: 0, fetched: 0, added: 0, failed: 0, capped: 0, ms: 0 };
 
   console.log(`[recent] Loading messages from the last ${days} day(s)…`);

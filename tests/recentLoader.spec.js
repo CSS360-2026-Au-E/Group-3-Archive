@@ -185,7 +185,7 @@ describe("Recent message loader (recentLoader.js)", function () {
 
       const stats = await loadRecentMessages(fakeClient([guild]), { logDir, days: 1, now: NOW });
 
-      assert.strictEqual(stats.fetched, 3);
+      assert.strictEqual(stats.fetched, 2);
       assert.strictEqual(stats.added, 1);
       assert.strictEqual(readLog(logDir, "Archive", "general", "2026-11-28"), formatMessage(m1));
       assert.strictEqual(readLog(logDir, "Archive", "general", "2026-11-29"), formatMessage(m2) + formatMessage(m3));
