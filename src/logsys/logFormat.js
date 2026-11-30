@@ -42,7 +42,7 @@ function formatMessage(message) {
   if (message.stickers.size) extras.push(...message.stickers.map((s) => `[sticker] ${s.name}`));
   if (extras.length) text += (text ? "\n    " : "") + extras.join("\n    ");
 
-  return `[${dateStamp(d)} ${timeStamp(d)}] [${locationOf(message)}] ${author}: ${text}\n`;
+  return `[${dateStamp(d)} ${timeStamp(d)} UTC] [${locationOf(message)}] ${author}: ${text}\n`;
 }
 
 // ---------------------------------------------------------------------------
@@ -96,7 +96,7 @@ function splitChannelEntries(text, guildName, channelName) {
 // Reading one entry
 // ---------------------------------------------------------------------------
 
-const TIMESTAMP = /^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})\] /;
+const TIMESTAMP = /^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?: UTC)?\] /;
 
 // Fallback patterns for the "[location] " part when the server and channel
 // names aren't known. Neither is perfect, so they're tried in order:

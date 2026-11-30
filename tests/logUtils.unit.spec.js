@@ -15,9 +15,9 @@ describe("Log utility unit tests", function () {
     assert.strictEqual(dateStamp(date), "2026-11-13");
   });
 
-  it("formats a time as HH:MM:SS", function () {
-    const date = new Date(2026, 10, 13, 9, 8, 7);
-    assert.strictEqual(timeStamp(date), "09:08:07");
+  it("formats a time as HH:MM:SS in UTC", function () {
+  const date = new Date("2026-11-13T09:08:07.000Z");
+  assert.strictEqual(timeStamp(date), "09:08:07");
   });
 
   it("rejects impossible calendar dates", function () {

@@ -22,7 +22,7 @@ function fakeMessage({ content = "", channel = "general", bot = false, attachmen
   const list = attachments.map((a) => [a.name, a]);
   const attachmentMap = Object.assign(new Map(list), { map: (fn) => attachments.map(fn) });
   return {
-    createdAt: new Date(2026, 10, 28, 9, 5, 7),
+    createdAt: new Date("2026-11-28T09:05:07.000Z"),
     guild: { name: "Archive" },
     channel: { name: channel },
     author: { tag: bot ? "ArchiveBot#1" : "noah", bot },
@@ -36,12 +36,12 @@ function fakeMessage({ content = "", channel = "general", bot = false, attachmen
 describe("Log format (logFormat.js)", function () {
   describe("formatMessage", function () {
     it("writes one line with the time, channel, author and text", function () {
-      assert.strictEqual(formatMessage(fakeMessage({ content: "hi" })), "[2026-11-28 09:05:07] [Archive #general] noah: hi\n");
+      assert.strictEqual(formatMessage(fakeMessage({ content: "hi" })), "[2026-11-28 09:05:07 UTC] [Archive #general] noah: hi\n");
     });
 
     it("indents extra lines and attachments", function () {
       const text = formatMessage(fakeMessage({ content: "one\ntwo", attachments: [{ name: "a.png", url: "https://x/a.png" }] }));
-      assert.strictEqual(text, "[2026-11-28 09:05:07] [Archive #general] noah: one\n    two\n    [attachment] a.png https://x/a.png\n");
+      assert.strictEqual(text, "[2026-11-28 09:05:07 UTC] [Archive #general] noah: one\n    two\n    [attachment] a.png https://x/a.png\n");
     });
 
     it("marks bot authors", function () {

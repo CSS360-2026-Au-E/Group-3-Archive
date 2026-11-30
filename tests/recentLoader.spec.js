@@ -24,7 +24,7 @@ class FakeCollection extends Map {
   }
 }
 
-const NOW = new Date(2026, 10, 28, 18, 0, 0).getTime(); // 2026-11-28 18:00 local
+const NOW = new Date("2026-11-29T02:00:00.000Z").getTime();
 const HOUR = 60 * 60 * 1000;
 
 let nextId = 1;
@@ -169,7 +169,7 @@ describe("Recent message loader (recentLoader.js)", function () {
     });
   });
 
-  describe("loadRecentMessages", function () {
+    describe("loadRecentMessages", function () {
     it("adds missing messages in time order without duplicating logged ones", async function () {
       const general = fakeChannel("general");
       const guild = fakeGuild("Archive", [general]);
@@ -178,16 +178,17 @@ describe("Recent message loader (recentLoader.js)", function () {
       const m3 = fakeMessage(guild, general, 1, "vicky", "third");
       general.history.push(m1, m2, m3);
 
-      // The live logger already saved m1 and m3 before the bot went offline
       const dir = path.join(logDir, "Archive", "general");
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, "2026-11-28.txt"), formatMessage(m1) + formatMessage(m3));
+      fs.writeFileSync(path.join(dir, "2026-11-28.txt"), formatMessage(m1));
+      fs.writeFileSync(path.join(dir, "2026-11-29.txt"), formatMessage(m3));
 
       const stats = await loadRecentMessages(fakeClient([guild]), { logDir, days: 1, now: NOW });
 
-      assert.strictEqual(stats.fetched, 3);
+      assert.strictEqual(stats.fetched, 2);
       assert.strictEqual(stats.added, 1);
-      assert.strictEqual(readLog(logDir, "Archive", "general", "2026-11-28"), formatMessage(m1) + formatMessage(m2) + formatMessage(m3));
+      assert.strictEqual(readLog(logDir, "Archive", "general", "2026-11-28"), formatMessage(m1));
+      assert.strictEqual(readLog(logDir, "Archive", "general", "2026-11-29"), formatMessage(m2) + formatMessage(m3));
     });
 
     it("adds nothing when run a second time", async function () {
@@ -196,22 +197,23 @@ describe("Recent message loader (recentLoader.js)", function () {
       general.history.push(fakeMessage(guild, general, 1, "noah", "hello"));
 
       await loadRecentMessages(fakeClient([guild]), { logDir, days: 1, now: NOW });
-      const before = readLog(logDir, "Archive", "general", "2026-11-28");
+      const before = readLog(logDir, "Archive", "general", "2026-11-29");
       const stats = await loadRecentMessages(fakeClient([guild]), { logDir, days: 1, now: NOW });
 
       assert.strictEqual(stats.added, 0);
-      assert.strictEqual(readLog(logDir, "Archive", "general", "2026-11-28"), before);
+      assert.strictEqual(readLog(logDir, "Archive", "general", "2026-11-29"), before);
     });
 
     it("puts each message in its own day's file", async function () {
       const general = fakeChannel("general");
       const guild = fakeGuild("Archive", [general]);
-      general.history.push(fakeMessage(guild, general, 20, "noah", "yesterday")); // 2026-11-27 22:00
+      general.history.push(fakeMessage(guild, general, 26, "noah", "yesterday"));
       general.history.push(fakeMessage(guild, general, 1, "noah", "today"));
 
       await loadRecentMessages(fakeClient([guild]), { logDir, days: 2, now: NOW });
-      assert.match(readLog(logDir, "Archive", "general", "2026-11-27"), /yesterday/);
-      assert.match(readLog(logDir, "Archive", "general", "2026-11-28"), /today/);
+
+      assert.match(readLog(logDir, "Archive", "general", "2026-11-28"), /yesterday/);
+      assert.match(readLog(logDir, "Archive", "general", "2026-11-29"), /today/);
     });
 
     it("skips a channel that fails and still loads the others", async function () {
@@ -232,7 +234,8 @@ describe("Recent message loader (recentLoader.js)", function () {
       general.history.push(fakeMessage(guild, general, 1, "ArchiveBot#1", "bot reply", { bot: true }));
 
       await loadRecentMessages(fakeClient([guild]), { logDir, days: 1, now: NOW, includeBots: false });
-      const log = readLog(logDir, "Archive", "general", "2026-11-28");
+      const log = readLog(logDir, "Archive", "general", "2026-11-29");
+
       assert.match(log, /human/);
       assert.doesNotMatch(log, /bot reply/);
     });
@@ -243,14 +246,14 @@ describe("Recent message loader (recentLoader.js)", function () {
       const old = fakeMessage(guild, general, 2, "noah", "from before startup");
       general.history.push(old);
       const live = fakeMessage(guild, general, 0, "es2", "sent just now");
-      const filePath = path.join(logDir, "Archive", "general", "2026-11-28.txt");
+      const filePath = path.join(logDir, "Archive", "general", "2026-11-29.txt");
 
-      // Start loading, and append a live message through the logger's queue at the same time
       const loading = loadRecentMessages(fakeClient([guild]), { logDir, days: 1, now: NOW });
       const liveWrite = queueLogWrite(async () => {
         fs.mkdirSync(path.dirname(filePath), { recursive: true });
         fs.appendFileSync(filePath, formatMessage(live));
       });
+
       await Promise.all([loading, liveWrite]);
 
       const log = fs.readFileSync(filePath, "utf8");
