@@ -1,8 +1,30 @@
 
 > archivebot@1.0.0 test
-> mocha -r esbuild-runner/register ./tests/*.spec.js --exit
+> mocha -r esbuild-runner/register ./tests/*.spec.js --exit --no-color
 
 
+
+  /ask command
+Slash commands on: /log, /clearlog, /summary, /ask, /find
+[slash] Received /ask
+    ✔ registers /ask and replies privately with a dated source from the selected channel
+Slash commands on: /log, /clearlog, /summary, /ask, /find
+[slash] Received /ask
+    ✔ rejects an invalid date before calling Ollama
+Slash commands on: /log, /clearlog, /summary, /ask, /find
+[slash] Received /ask
+[slash] Received /ask
+[slash] Received /ask
+    ✔ rejects blank questions and inaccessible logs before calling Ollama
+
+  Ask Ollama
+    ✔ answers using a saved message reference and delimits untrusted data
+    ✔ labels UTC times in sources, matching /log
+    ✔ reports missing evidence
+    ✔ declines off-topic questions
+    ✔ accepts small variations in the model's reply
+    ✔ puts the model's reply in the error details, not the user's message
+    ✔ rejects invented message references
 
   Settings (config.js)
     getConfig
@@ -43,6 +65,7 @@
     entryTime and entryKey
       ✔ reads the timestamp at the start of an entry
       ✔ ignores the changing parameters on attachment links
+      ✔ tells UTC entries from ones written before the switch to UTC
       ✔ tells apart different messages sent in the same second
     mergeLogEntries
       ✔ inserts new messages in time order
@@ -51,8 +74,8 @@
       ✔ creates the text for a new file
 
   Logging smoke test
-Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-fafRjf (per channel, one file per day)
-    ✔ should log a Discord message and retrieve it (61ms)
+Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-wahv2j (per channel, one file per day)
+    ✔ should log a Discord message and retrieve it (64ms)
     ✔ should retrieve a date range and clear a log
 
   /find text search (logSearch.js)
@@ -82,6 +105,13 @@ Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-fafRjf (pe
     ✔ only searches a duplicated channel name once
     ✔ rejects an empty topic
 
+  UTC date utilities
+    ✔ uses the UTC date for dateStamp
+    ✔ uses the UTC time for timeStamp
+    ✔ parses today as the UTC date
+    ✔ parses yesterday as the previous UTC date
+    ✔ generates a date range using UTC dates
+
   Fuzz testing - safeName()
     ✔ should always return a non-empty string
     ✔ should replace unsafe filename characters
@@ -89,9 +119,13 @@ Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-fafRjf (pe
 
   Log utility unit tests
     ✔ formats a date as YYYY-MM-DD
-    ✔ formats a time as HH:MM:SS
+    ✔ formats a time as HH:MM:SS in UTC
     ✔ rejects impossible calendar dates
     ✔ returns every date in a range, including both endpoints
+
+  UTC message logger
+Message logger on: C:\Users\ethan\AppData\Local\Temp\utc-logger-9fLA95 (all channels, one file per day)
+    ✔ writes a message to the UTC date file with a UTC timestamp (113ms)
 
   Recent message loader (recentLoader.js)
     readLoaderSettings
@@ -107,6 +141,7 @@ Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-fafRjf (pe
       ✔ adds missing messages in time order without duplicating logged ones
       ✔ adds nothing when run a second time
       ✔ puts each message in its own day's file
+      ✔ loads the last 24 hours even just after midnight UTC
       ✔ skips a channel that fails and still loads the others
       ✔ leaves out bot messages when includeBots is false
       ✔ doesn't lose a live message that arrives while it is loading
@@ -146,7 +181,7 @@ Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-fafRjf (pe
       ✔ retries once after an unreadable reply
     time limit
       ✔ stops before calling Ollama if the deadline has passed
-      ✔ doesn't start another part once the deadline is reached (163ms)
+      ✔ doesn't start another part once the deadline is reached (159ms)
       ✔ never lets one model call run past the deadline
     one summary at a time
       ✔ reports "busy" while another summary is using the model, then works again
@@ -157,5 +192,5 @@ Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-fafRjf (pe
       ✔ leaves bot messages out of what the model sees
 
 
-  103 passing (349ms)
+  121 passing (516ms)
 
