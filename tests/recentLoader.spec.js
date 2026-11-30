@@ -169,7 +169,7 @@ describe("Recent message loader (recentLoader.js)", function () {
     });
   });
 
-    describe("loadRecentMessages", function () {
+  describe("loadRecentMessages", function () {
     it("adds missing messages in time order without duplicating logged ones", async function () {
       const general = fakeChannel("general");
       const guild = fakeGuild("Archive", [general]);
@@ -185,7 +185,7 @@ describe("Recent message loader (recentLoader.js)", function () {
 
       const stats = await loadRecentMessages(fakeClient([guild]), { logDir, days: 1, now: NOW });
 
-      assert.strictEqual(stats.fetched, 2);
+      assert.strictEqual(stats.fetched, 3);
       assert.strictEqual(stats.added, 1);
       assert.strictEqual(readLog(logDir, "Archive", "general", "2026-11-28"), formatMessage(m1));
       assert.strictEqual(readLog(logDir, "Archive", "general", "2026-11-29"), formatMessage(m2) + formatMessage(m3));
@@ -214,6 +214,19 @@ describe("Recent message loader (recentLoader.js)", function () {
 
       assert.match(readLog(logDir, "Archive", "general", "2026-11-28"), /yesterday/);
       assert.match(readLog(logDir, "Archive", "general", "2026-11-29"), /today/);
+    });
+
+    it("loads the last 24 hours even just after midnight UTC", async function () {
+      // NOW is 02:00 UTC; a message from 23:00 UTC the day before is still in the window
+      const general = fakeChannel("general");
+      const guild = fakeGuild("Archive", [general]);
+      general.history.push(fakeMessage(guild, general, 3, "noah", "late last night"));
+      general.history.push(fakeMessage(guild, general, 25, "noah", "too old"));
+
+      const stats = await loadRecentMessages(fakeClient([guild]), { logDir, days: 1, now: NOW });
+
+      assert.strictEqual(stats.fetched, 1);
+      assert.match(readLog(logDir, "Archive", "general", "2026-11-28"), /late last night/);
     });
 
     it("skips a channel that fails and still loads the others", async function () {

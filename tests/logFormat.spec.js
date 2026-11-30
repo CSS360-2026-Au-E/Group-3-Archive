@@ -12,6 +12,7 @@ const {
   parseEntry,
   entryTime,
   entryKey,
+  isUtcEntry,
   mergeLogEntries,
 } = require("../src/logsys/logFormat");
 
@@ -124,6 +125,11 @@ describe("Log format (logFormat.js)", function () {
       const first = line("10:00:00", "noah: [attachment] a.png https://cdn.discordapp.com/x/a.png?ex=111&is=222");
       const again = line("10:00:00", "noah: [attachment] a.png https://cdn.discordapp.com/x/a.png?ex=999&is=888");
       assert.strictEqual(entryKey(first), entryKey(again));
+    });
+
+    it("tells UTC entries from ones written before the switch to UTC", function () {
+      assert.strictEqual(isUtcEntry("[2026-11-28 10:00:00 UTC] [Archive #general] noah: hi"), true);
+      assert.strictEqual(isUtcEntry(line("10:00:00", "noah: hi")), false);
     });
 
     it("tells apart different messages sent in the same second", function () {
