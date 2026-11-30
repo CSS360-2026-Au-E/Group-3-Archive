@@ -16,7 +16,7 @@ flowchart TB
     end
 
     subgraph CMDS["slash commands"]
-        SC["slashCommands.js<br/>/log /clearlog /summary /find"]
+        SC["slashCommands.js<br/>/log /clearlog /summary /ask /find"]
         EMB["embeds.js<br/>builds the reply embeds"]
         ERR["slashErrors.js<br/>clear error messages"]
     end
@@ -27,11 +27,13 @@ flowchart TB
         LS["logStore.js<br/>getLog, getLogRange, clearLog,<br/>listDates, searchLogs"]
         SEARCH["logSearch.js<br/>topic matching for /find"]
         FMT["logFormat.js<br/>writes and reads log lines"]
-        LU["logUtils.js<br/>dates, date ranges, file names"]
+        LU["logUtils.js<br/>UTC dates, date ranges, file names"]
     end
 
     subgraph AI["src/ollama"]
-        SZ["summarizer.js<br/>split into parts, summarize, merge;<br/>time limit and one-at-a-time slot"]
+        SZ["summarizer.js<br/>split into parts, summarize, merge"]
+        ASK["ask.js<br/>answers a question from the log,<br/>with cited sources"]
+        CLIENT["client.js<br/>calls Ollama; errors, time limit,<br/>one-at-a-time slot"]
     end
 
     FILES[("logs/<br/>server / channel / YYYY-MM-DD.txt")]
@@ -64,10 +66,14 @@ flowchart TB
     LS --> LU
     LS -- "read / delete" --> FILES
 
-    %% Summaries
+    %% Summaries and /ask
     SC --> SZ
+    SC --> ASK
     SZ --> FMT
-    SZ -- "HTTP /api/chat" --> OLLAMA
+    ASK --> FMT
+    SZ --> CLIENT
+    ASK --> CLIENT
+    CLIENT -- "HTTP /api/chat" --> OLLAMA
 
     %% Replies
     SC --> EMB
@@ -85,9 +91,9 @@ flowchart TB
 - **Solid arrows** are calls or data flowing inward. **Dotted arrows** go out to Discord.
 - **`bot.js`** starts everything. It checks the settings through `config.js` (and stops if `TOKEN` is missing), loads the event files through `loadEvents`, starts `messageLogger` and the recent message loader, creates the `logStore`, and registers the slash commands.
 - **Settings:** every `.env` value is read in `config.js`, so defaults and limits are in one place.
-- **The log format:** `logFormat.js` is the only place that knows how a log line looks. Everything that writes or reads log files goes through it, so a format change is made once.
+- **The log format:** `logFormat.js` is the only place that knows how a log line looks. Everything that writes or reads log files goes through it, so a format change is made once. Dates and times are in UTC (`logUtils.js`). Lines written before the switch have local times with no `UTC` label; they can still be read, but the recent message loader doesn't recognise them.
 - **Writing logs:** `messageLogger` appends each new message. If `LOAD_RECENT_MESSAGES=true`, `recentLoader` also fetches recent history when the bot starts and inserts any messages that were missed while it was offline, in time order and without duplicates. Both write through one shared queue, so they never write the same file at once.
 - **Reading logs:** every slash command goes through `logStore`. It's the only part that reads or deletes log files. `/find` uses `logStore.searchLogs`, which uses `logSearch` for the topic matching.
-- **Summaries:** `/summary` gets the text from `logStore` and passes it to `summarizer`, which is the only part that talks to Ollama. It limits how many summaries run at once (`OLLAMA_MAX_CONCURRENT`) and stops before Discord's 15-minute reply window closes (`SUMMARY_TIME_LIMIT_SECONDS`).
+- **Summaries and questions:** `/summary` and `/ask` get the text from `logStore` and pass it to `summarizer` or `ask`. Both talk to Ollama only through `client.js`, which limits how many requests run at once (`OLLAMA_MAX_CONCURRENT`, shared by both commands) and stops before Discord's 15-minute reply window closes (`SUMMARY_TIME_LIMIT_SECONDS`).
 - **Replies:** `embeds.js` builds the `/summary` and `/find` embeds, and `slashErrors.js` turns any error into a clear message for the user, with the technical details written to the console.
 - **`deploy-commands.js`** isn't part of the running bot. You run it separately to register the slash commands with Discord.
