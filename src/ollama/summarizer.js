@@ -67,9 +67,7 @@
 //   CommonJS (require) files in this project, so this file must stay CommonJS.
 // =============================================================================
 
-// axios sends the HTTP request to Ollama. It's already a project dependency
-// (the analyzer uses it too), so nothing new needs installing.
-const axios = require("axios");
+const { chat, SummaryError, withOllamaSlot, timeLeft, requestJson } = require("./client");
 const { splitLogEntries, parseEntry } = require("../logsys/logFormat");
 const { getConfig } = require("../config");
 
@@ -90,112 +88,6 @@ const { getConfig } = require("../config");
 // local machine). The same cap applies to a whole date range, shared across all
 // its days, so a week-long summary takes no longer than a busy single day.
 const MAX_PARTS = 8;
-
-// ---------- Errors ----------
-
-// A SummaryError has a message that is safe to show users, and a `kind` that
-// says what went wrong, so slashErrors.js can pick the right reply without
-// reading the message text. `detail` holds extra information for whoever runs
-// the bot (shown in the console, never in Discord).
-//
-//   kind          meaning
-//   "config"      the bot isn't set up (e.g. OLLAMA_MODEL missing)
-//   "unavailable" Ollama isn't reachable
-//   "timeout"     a model call or the whole summary took too long
-//   "busy"        too many summaries are already running
-//   "http"        Ollama answered with an error (e.g. 404 for a model that isn't pulled)
-//   "bad_output"  the model's reply was empty or not usable
-class SummaryError extends Error {
-  constructor(message, kind = "other", detail = "") {
-    super(message);
-    this.name = "SummaryError";
-    this.kind = kind;
-    this.detail = detail;
-  }
-}
-
-// =============================================================================
-// Talking to Ollama
-// =============================================================================
-
-// Build the chat endpoint URL. Accepts both styles teammates might use in .env:
-//   http://127.0.0.1:11434            -> http://127.0.0.1:11434/api/chat
-//   http://127.0.0.1:11434/api/chat   -> unchanged
-function chatUrl() {
-  const base = getConfig().ollama.url.replace(/\/+$/, ""); // drop trailing slashes
-  return base.endsWith("/api/chat") ? base : `${base}/api/chat`;
-}
-
-// Network errors that mean "Ollama isn't there"
-const UNREACHABLE = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ECONNRESET", "EAI_AGAIN"]);
-
-// Send one request to Ollama's /api/chat endpoint and return the reply text.
-//   messages    - the conversation: [{ role: "system" | "user", content: "..." }]
-//   json        - true asks Ollama to force the reply to be valid JSON
-//   temperature - lower = more consistent/factual, higher = more creative.
-//                 0.2 keeps summaries close to what was actually said.
-//   timeoutMs   - longest wait for this call (defaults to the per-call limit)
-async function chat(messages, { json = false, temperature = 0.2, timeoutMs } = {}) {
-  const { ollama } = getConfig();
-  if (!ollama.model) {
-    throw new SummaryError("The summary service is not set up.", "config", "OLLAMA_MODEL is not set in .env.");
-  }
-
-  let res;
-  try {
-    res = await axios.post(
-      chatUrl(),
-      {
-        model: ollama.model,
-        stream: false, // wait for the whole answer instead of receiving it word by word
-        ...(json ? { format: "json" } : {}), // only add "format" when JSON is wanted
-        messages,
-        options: { temperature, num_ctx: ollama.numCtx },
-      },
-      { timeout: timeoutMs ?? ollama.callTimeoutMs }
-    );
-  } catch (err) {
-    // Turn common failures into errors with a kind slashErrors.js understands
-    if (UNREACHABLE.has(err.code)) {
-      throw new SummaryError("The summary service is unavailable.", "unavailable", `${err.code} at ${chatUrl()}`);
-    }
-    if (err.code === "ECONNABORTED" || err.code === "ETIMEDOUT") {
-      throw new SummaryError("The model took too long to respond.", "timeout", err.message);
-    }
-    if (err.response) {
-      const status = err.response.status;
-      const hint = status === 404 ? `model "${ollama.model}" may not be pulled` : "check the Ollama server";
-      throw new SummaryError("The summary service returned an error.", "http", `HTTP ${status}: ${hint}`);
-    }
-    throw err; // anything else is unexpected - let it bubble up and get logged
-  }
-
-  // Ollama's reply looks like: { message: { role: "assistant", content: "..." }, ... }
-  const content = res.data?.message?.content?.trim();
-  if (!content) throw new SummaryError("The model returned an empty response.", "bad_output");
-  return content;
-}
-
-// ---------- One summary at a time (or OLLAMA_MAX_CONCURRENT) ----------
-//
-// A local model works on one request at a time, so several summaries at once
-// only make each of them slower and more likely to time out. Every summary
-// takes a "slot" before calling Ollama; when none are free it fails straight
-// away with kind "busy" rather than waiting (waiting would use up Discord's
-// 15-minute reply window).
-let activeSummaries = 0;
-
-async function withOllamaSlot(task) {
-  if (activeSummaries >= getConfig().ollama.maxConcurrent) {
-    throw new SummaryError("Another summary is already running.", "busy");
-  }
-  activeSummaries++;
-  try {
-    return await task();
-  } finally {
-    activeSummaries--;
-  }
-}
 
 // =============================================================================
 // Step 1-3: preparing the log for the model
@@ -383,42 +275,6 @@ function normalizeSummary(raw) {
   };
 }
 
-// Send a request and validate the answer. Small models occasionally return
-// broken JSON, and simply asking again usually fixes it - so an "unreadable"
-// answer gets ONE retry. Any other error (Ollama down, timeout) fails right away,
-// since retrying wouldn't help and would just make the user wait longer.
-// ---------- Time limit ----------
-//
-// Discord only lets the bot edit its reply for 15 minutes. If a summary runs
-// longer, the bot can't even tell the user it failed. So every summary gets a
-// deadline (SUMMARY_TIME_LIMIT_SECONDS, 12 minutes by default): no model call
-// may run past it, and no new part starts after it. Running out gives a
-// "timeout" error while there is still time to reply.
-
-// Milliseconds left before the deadline; throws a timeout error if none
-function timeLeft(deadline) {
-  const left = deadline - Date.now();
-  if (left <= 1000) {
-    throw new SummaryError("The summary took too long.", "timeout", "Reached SUMMARY_TIME_LIMIT_SECONDS.");
-  }
-  return left;
-}
-
-// Ask for a summary; retry once if the model's reply is unusable ("bad_output").
-// Any other error (Ollama down, timeout) fails right away, since retrying
-// wouldn't help and would just make the user wait longer.
-async function askForSummary(messages, deadline = Infinity) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const timeoutMs = Math.min(getConfig().ollama.callTimeoutMs, timeLeft(deadline));
-      return normalizeSummary(await chat(messages, { json: true, timeoutMs }));
-    } catch (err) {
-      const retryable = err instanceof SummaryError && err.kind === "bad_output";
-      if (attempt >= 2 || !retryable) throw err;
-    }
-  }
-}
-
 // =============================================================================
 // Main entry points
 // =============================================================================
@@ -442,11 +298,11 @@ async function runSummary(parts, meta, onProgress, deadline = Date.now() + getCo
       timeLeft(deadline); // don't start a part after the deadline
       if (onProgress) await onProgress(i + 1, parts.length);
       const prompt = partPrompt(toTranscript(parts[i].messages), meta, i + 1, parts.length, parts[i].date);
-      summaries.push(await askForSummary(prompt, deadline));
+      summaries.push(await requestJson(prompt, normalizeSummary, deadline));
     }
     // One part needs no merging; several parts get merged into one
     if (summaries.length === 1) return summaries[0];
-    return askForSummary(mergePrompt(summaries, meta, parts.map((p) => p.date)), deadline);
+    return requestJson(mergePrompt(summaries, meta, parts.map((p) => p.date)), normalizeSummary, deadline);
   });
 }
 

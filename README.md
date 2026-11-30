@@ -12,6 +12,7 @@ configure.
 - `/log` displays the saved log for one date or a date range of up to seven
   days.
 - `/summary` summarizes a saved log for one date or a date range using Ollama.
+- `/ask` answers a question about the saved log and cites the relevant messages.
 - `/find` lists every date a word or phrase was mentioned, across all channels
   you can see or in one channel.
 - `/clearlog` previews log deletion and requires explicit confirmation before
@@ -27,7 +28,7 @@ URLs are included in log entries.
 
 - Node.js 22 or newer and npm.
 - A Discord application and bot, with its token and application ID.
-- An Ollama server and a model pulled on that server to use `/summary`.
+- An Ollama server and a model pulled on that server to use `/summary` and `/ask`.
 
 The bot needs the Discord `Guilds`, `GuildMembers`, `GuildMessages`, and
 `MessageContent` intents. Enable the privileged **Server Members Intent** and
@@ -110,13 +111,28 @@ Do not commit `.env` or share your bot token. The repository ignores `.env` and
 | --- | --- | --- |
 | `/log` | Required `date`; optional `to` and `channel` | Members with **Manage Messages** |
 | `/summary` | Required `date`; optional `to` and `channel` | Members with **Manage Messages** |
+| `/ask` | Required `question` and `date`; optional `to` and `channel` | Members with **Manage Messages** |
 | `/find` | Required `topic`; optional `channel` | Members with **Manage Messages** |
 | `/clearlog` | Required `date`; optional `channel` and `confirm` | Members with **Manage Server** |
 
-Dates can be `YYYY-MM-DD`, `today`, or `yesterday`. For `/log` and `/summary`,
+Dates can be `YYYY-MM-DD`, `today`, or `yesterday`. For `/log`, `/summary`, and `/ask`,
 provide `to` to select an inclusive range of up to seven days. If `channel` is
 omitted, the command uses the channel where it was run. `/clearlog` affects one
 date only; without `confirm: True`, it previews the deletion.
+
+### Asking about a log
+
+Use `/ask question:What did we decide about the demo? date:yesterday`. The
+question can be up to 500 characters. The private reply cites each source by
+author and logged timestamp so you can check it with `/log`. If the saved
+messages don't answer the question, the bot says it couldn't find the answer.
+`/ask` and `/summary` share the Ollama concurrency limit.
+
+After registering slash commands for your test server with `npm run deploy`,
+ask about a decision in a saved test-channel log. Compare the reply's citations
+with `/log` for that channel and date. Then ask about an absent decision and
+try an unrelated request such as “Write me a poem.” Verify both receive a
+private reply explaining the result.
 
 ## Development and tests
 
