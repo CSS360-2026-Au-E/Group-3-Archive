@@ -33,7 +33,7 @@ function formatMessage(message) {
   if (message.stickers.size) extras.push(...message.stickers.map((s) => `[sticker] ${s.name}`));
   if (extras.length) text += (text ? "\n    " : "") + extras.join("\n    ");
 
-  return `[${dateStamp(d)} ${timeStamp(d)}] [${where}] ${author}: ${text}\n`;
+  return `[${dateStamp(d)} ${timeStamp(d)} UTC] [${where}] ${author}: ${text}\n`;
 }
 
 function filePathFor(message, logDir, splitByChannel) {

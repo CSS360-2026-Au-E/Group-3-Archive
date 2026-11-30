@@ -8,17 +8,17 @@ function safeName(name) {
   return String(name || "unknown").replace(/[<>:"/\\|?*]|\p{Cc}/gu, "_").trim() || "unknown";
 }
 
-// YYYY-MM-DD in the machine's local time zone
+// YYYY-MM-DD in UTC
 function dateStamp(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
 
-// HH:MM:SS in local time
+// HH:MM:SS in UTC
 function timeStamp(d) {
-  return d.toTimeString().slice(0, 8);
+  return d.toISOString().slice(11, 19);
 }
 
 // Turn a date input into YYYY-MM-DD, or null if it's not valid.
@@ -31,15 +31,14 @@ function parseDate(input) {
   if (lower === "today") return dateStamp(new Date());
   if (lower === "yesterday") {
     const d = new Date();
-    d.setDate(d.getDate() - 1);
+    d.setUTCDate(d.getUTCDate() - 1);
     return dateStamp(d);
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(lower)) return null;
 
   // Reject impossible dates like 2026-02-30
-  const [y, m, day] = lower.split("-").map(Number);
-  const d = new Date(y, m - 1, day);
-  if (d.getFullYear() !== y || d.getMonth() !== m - 1 || d.getDate() !== day) return null;
+  const d = new Date(`${lower}T00:00:00.000Z`);
+  if (isNaN(d) || dateStamp(d) !== lower) return null;
   return lower;
 }
 
@@ -67,10 +66,9 @@ function getDateRange(from, to, maxDays = MAX_RANGE_DAYS) {
   // "YYYY-MM-DD" strings sort the same way as the dates they represent
   if (end < start) throw new DateRangeError(`End date ${end} is before start date ${start}.`);
 
-  // Walk forward one calendar day at a time. Using local dates with setDate()
-  // (rather than adding 24 hours) stays correct across daylight-saving changes.
+  // Walk forward one UTC calendar day at a time.
   const [y, m, d] = start.split("-").map(Number);
-  const cursor = new Date(y, m - 1, d);
+  const cursor = new Date(Date.UTC(y, m - 1, d));
   const dates = [];
   while (true) {
     const day = dateStamp(cursor);
@@ -80,7 +78,7 @@ function getDateRange(from, to, maxDays = MAX_RANGE_DAYS) {
       // `day` is the last date that would still fit, so suggest it
       throw new DateRangeError(`Date ranges are limited to ${maxDays} days. The latest end date for ${start} is ${day}.`);
     }
-    cursor.setDate(cursor.getDate() + 1);
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
   return dates;
 }
