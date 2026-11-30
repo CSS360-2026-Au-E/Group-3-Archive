@@ -3,10 +3,19 @@ import { loadEvents } from "./helpers";
 import path from "path";
 
 import registerMessageLogger from "./logsys/messageLogger.js";
+import registerRecentLoader from "./logsys/recentLoader.js";
 import createLogStore from "./logsys/logStore.js";
 import { registerSlashCommands } from "./slashCommands.js";
+import { getConfig, checkConfig } from "./config.js";
 
-const TOKEN = process.env.TOKEN;
+// Check .env before starting: stop on missing required settings, warn about the rest
+const config = getConfig();
+const { errors, warnings } = checkConfig(config);
+for (const warning of warnings) console.warn(`[config] ${warning}`);
+if (errors.length) {
+  for (const error of errors) console.error(`[config] ${error}`);
+  process.exit(1);
+}
 
 const { Guilds, GuildMembers, GuildMessages, MessageContent } = GatewayIntentBits;
 const { User, Message, GuildMember, ThreadMember } = Partials;
@@ -21,10 +30,11 @@ const LOG_OPTIONS = { logDir: path.join(__dirname, "..", "logs"), splitByChannel
 
 const store = createLogStore(LOG_OPTIONS); 	// Access log store      
 registerMessageLogger(client, LOG_OPTIONS);	// Register message logging system
+registerRecentLoader(client, LOG_OPTIONS); 	// Load recent messages on startup (if LOAD_RECENT_MESSAGES=true)
 registerSlashCommands(client, store);      	// Register commands   
 
 client.events = new Collection();
 
 loadEvents(client, path.join(__dirname, "events"));
 
-client.login(TOKEN);
+client.login(config.token);

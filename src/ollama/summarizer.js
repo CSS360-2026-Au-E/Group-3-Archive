@@ -37,7 +37,8 @@
 //   budget of MAX_PARTS model calls - see allocateParts() below.
 //
 // HOW TO USE IT
-//   const { summarizeLog, summarizeRange, summaryToEmbed } = require("./ollama/summarizer");
+//   const { summarizeLog, summarizeRange } = require("./ollama/summarizer");
+//   const { summaryToEmbed } = require("./embeds");
 //
 //   // One day
 //   const log = await store.getLog({ guild, channel, date: "yesterday" });
@@ -66,115 +67,49 @@
 //   CommonJS (require) files in this project, so this file must stay CommonJS.
 // =============================================================================
 
-// axios sends the HTTP request to Ollama. It's already a project dependency
-// (the analyzer uses it too), so nothing new needs installing.
-const axios = require("axios");
+const { chat, SummaryError, withOllamaSlot, timeLeft, requestJson } = require("./client");
+const { splitLogEntries, parseEntry } = require("../logsys/logFormat");
+const { getConfig } = require("../config");
 
 // ---------- Tunable limits ----------
-
-// The model's "context window": how much text (in tokens, roughly 4 characters
-// each) it can read in one request. Ollama's default is small, and anything
-// over the limit is SILENTLY dropped - the model would summarize half the log
-// without telling us. 8192 tokens comfortably fits one part plus the prompt.
-// If you raise CHUNK_CHARS, raise this too (or the model will lose text again).
-const NUM_CTX = parseInt(process.env.OLLAMA_NUM_CTX || "8192", 10);
-
-// How many characters of log go into one part. ~12,000 characters is roughly
-// 3,000 tokens, leaving room inside NUM_CTX for the instructions and the reply.
-const CHUNK_CHARS = parseInt(process.env.SUMMARY_CHUNK_CHARS || "12000", 10);
+//
+// The adjustable settings (context size, part size, time limit, how many
+// summaries can run at once) come from config.js, which reads them from .env:
+//
+//   OLLAMA_NUM_CTX      The model's "context window": how much text (in tokens,
+//                       roughly 4 characters each) it can read in one request.
+//                       Ollama's default is small, and anything over the limit is
+//                       SILENTLY dropped. If you raise SUMMARY_CHUNK_CHARS, raise
+//                       this too, or the model will lose text again.
+//   SUMMARY_CHUNK_CHARS How many characters of log go into one part. ~12,000 is
+//                       roughly 3,000 tokens, leaving room for the instructions.
 
 // Cap on the number of parts. Each part is one model call (often 20-60s on a
-// local machine), and Discord only lets the bot edit its reply for 15 minutes.
-// 8 parts (~96,000 characters of chat) keeps us safely inside that window.
-// The same cap applies to a whole date range, shared across all its days, so a
-// week-long summary takes no longer than a busy single day.
+// local machine). The same cap applies to a whole date range, shared across all
+// its days, so a week-long summary takes no longer than a busy single day.
 const MAX_PARTS = 8;
-
-// How long to wait for ONE model call before giving up. The very first call
-// after Ollama starts can be slow because the model has to load into memory.
-const TIMEOUT_MS = 5 * 60 * 1000;
-
-// A SummaryError is an error whose message is safe and useful to show the user
-// (e.g. "Can't reach Ollama"). slashCommands.js shows these messages directly;
-// any other error is treated as a bug and just logged.
-class SummaryError extends Error {}
-
-// =============================================================================
-// Talking to Ollama
-// =============================================================================
-
-// Build the chat endpoint URL. Accepts both styles teammates might use in .env:
-//   http://127.0.0.1:11434            -> http://127.0.0.1:11434/api/chat
-//   http://127.0.0.1:11434/api/chat   -> unchanged
-function chatUrl() {
-  const base = (process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, ""); // drop trailing slashes
-  return base.endsWith("/api/chat") ? base : `${base}/api/chat`;
-}
-
-// Send one request to Ollama's /api/chat endpoint and return the reply text.
-//   messages    - the conversation: [{ role: "system" | "user", content: "..." }]
-//   json        - true asks Ollama to force the reply to be valid JSON
-//   temperature - lower = more consistent/factual, higher = more creative.
-//                 0.2 keeps summaries close to what was actually said.
-async function chat(messages, { json = false, temperature = 0.2 } = {}) {
-  const model = process.env.OLLAMA_MODEL;
-  if (!model) throw new SummaryError("OLLAMA_MODEL is not set in .env.");
-
-  let res;
-  try {
-    res = await axios.post(
-      chatUrl(),
-      {
-        model,
-        stream: false, // wait for the whole answer instead of receiving it word by word
-        ...(json ? { format: "json" } : {}), // only add "format" when JSON is wanted
-        messages,
-        options: { temperature, num_ctx: NUM_CTX },
-      },
-      { timeout: TIMEOUT_MS }
-    );
-  } catch (err) {
-    // Turn common network failures into messages a Discord user can act on
-    if (err.code === "ECONNREFUSED") throw new SummaryError(`Can't reach Ollama at ${chatUrl()}. Is it running?`);
-    if (err.code === "ECONNABORTED") throw new SummaryError("The model took too long to respond.");
-    if (err.response) throw new SummaryError(`Ollama returned ${err.response.status}. Check OLLAMA_MODEL is pulled.`);
-    throw err; // anything else is unexpected - let it bubble up and get logged
-  }
-
-  // Ollama's reply looks like: { message: { role: "assistant", content: "..." }, ... }
-  const content = res.data?.message?.content?.trim();
-  if (!content) throw new SummaryError("The model returned an empty response.");
-  return content;
-}
 
 // =============================================================================
 // Step 1-3: preparing the log for the model
 // =============================================================================
 
-// messageLogger writes each message like this:
-//   [2026-11-05 14:03:22] [My Server #general] alice: hello
-// and indents extra lines of a multi-line message with 4 spaces.
+// The log format itself (how messageLogger writes each line) is defined in
+// logsys/logFormat.js. Here we only turn entries into what the model needs.
 //
-// HEAD matches the first line of a message and captures:
-//   group 1: "14:03"          (time, without seconds)
-//   group 2: "alice: hello"   (author + text)
 // The date and "[Server #channel]" are dropped: they're the same on every line
 // of a channel's daily file, so sending them would just waste the model's space.
-const HEAD = /^\[\d{4}-\d{2}-\d{2} (\d{2}:\d{2}):\d{2}\] \[[^\]]*\] (.*)$/;
 
-// messageLogger marks bot authors as "Name [BOT]: ...". This spots those.
-const BOT_AUTHOR = /^[^:]* \[BOT\]: /;
-
-// Step 1 - Parse: log file text -> [{ time: "14:03", body: "alice: hello" }, ...]
-// Lines that don't start a new message (the indented continuation lines,
-// attachments, etc.) are glued onto the message above them, so a multi-line
-// message stays together and never gets split across two parts.
-function parseLog(text) {
+// Step 1 - Parse: log file text -> [{ time: "14:03", body: "alice: hello", isBot }, ...]
+// Extra lines of a multi-line message (and attachments) stay with their message,
+// so a message is never split across two parts.
+//   where - optional { guildName, channelName }, so any channel name is read exactly
+function parseLog(text, where = {}) {
   const messages = [];
-  for (const line of text.split("\n")) {
-    const m = line.match(HEAD);
-    if (m) messages.push({ time: m[1], body: m[2] });
-    else if (line.trim() && messages.length) messages[messages.length - 1].body += `\n  ${line.trim()}`;
+  for (const entry of splitLogEntries(text)) {
+    const e = parseEntry(entry, where);
+    if (!e) continue;
+    const author = e.author + (e.isBot ? " [BOT]" : "");
+    messages.push({ time: e.time.slice(0, 5), body: `${author}: ${e.text.replace(/\n/g, "\n  ")}`, isBot: e.isBot });
   }
   return messages;
 }
@@ -186,23 +121,23 @@ function toTranscript(messages) {
   return messages.map((m) => `[${m.time}] ${m.body}`).join("\n");
 }
 
-// Step 3 - Chunk: split messages into parts of at most CHUNK_CHARS characters.
+// Step 3 - Chunk: split messages into parts of at most SUMMARY_CHUNK_CHARS characters.
 // Splits only BETWEEN messages, never in the middle of one. A single message
 // longer than a whole part (rare - e.g. a huge pasted file) is trimmed.
-function chunkMessages(messages) {
+function chunkMessages(messages, chunkChars = getConfig().summary.chunkChars) {
   const chunks = [];
   let current = [];
   let size = 0;
   for (const msg of messages) {
     const len = msg.body.length + 9; // +9 for the "[HH:MM] " prefix and newline
     // This message would overflow the current part: close it and start a new one
-    if (size + len > CHUNK_CHARS && current.length) {
+    if (size + len > chunkChars && current.length) {
       chunks.push(current);
       current = [];
       size = 0;
     }
-    current.push(len > CHUNK_CHARS ? { ...msg, body: msg.body.slice(0, CHUNK_CHARS - 20) + " …" } : msg);
-    size += Math.min(len, CHUNK_CHARS);
+    current.push(len > chunkChars ? { ...msg, body: msg.body.slice(0, chunkChars - 20) + " …" } : msg);
+    size += Math.min(len, chunkChars);
   }
   if (current.length) chunks.push(current);
   return chunks;
@@ -316,10 +251,10 @@ function normalizeSummary(raw) {
     try {
       r = JSON.parse(raw);
     } catch {
-      throw new SummaryError("The model returned an unreadable summary.");
+      throw new SummaryError("The model returned an unreadable summary.", "bad_output");
     }
   }
-  if (!isObj(r)) throw new SummaryError("The model returned an unreadable summary.");
+  if (!isObj(r)) throw new SummaryError("The model returned an unreadable summary.", "bad_output");
 
   // For each list: keep only well-formed entries, clean their text, then cap
   // the count so one bad answer can't produce a wall of text.
@@ -340,44 +275,35 @@ function normalizeSummary(raw) {
   };
 }
 
-// Send a request and validate the answer. Small models occasionally return
-// broken JSON, and simply asking again usually fixes it - so an "unreadable"
-// answer gets ONE retry. Any other error (Ollama down, timeout) fails right away,
-// since retrying wouldn't help and would just make the user wait longer.
-async function askForSummary(messages) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return normalizeSummary(await chat(messages, { json: true }));
-    } catch (err) {
-      const retryable = err instanceof SummaryError && /unreadable/.test(err.message);
-      if (attempt >= 2 || !retryable) throw err;
-    }
-  }
-}
-
 // =============================================================================
 // Main entry points
 // =============================================================================
 
 // Steps 1 and 2 for one day's text: parse it and (usually) drop bot messages
-function messagesFrom(logText, includeBots) {
-  const messages = parseLog(logText || "");
-  return includeBots ? messages : messages.filter((m) => !BOT_AUTHOR.test(m.body));
+function messagesFrom(logText, includeBots, where) {
+  const messages = parseLog(logText || "", where);
+  return includeBots ? messages : messages.filter((m) => !m.isBot);
 }
 
 // Steps 4 and 5, shared by summarizeLog() and summarizeRange().
 //   parts - [{ messages, date }], in time order; each becomes one model call
 // Summarizes each part one after another (a local model handles one request at
 // a time anyway, and this keeps progress messages in order), then merges.
-async function runSummary(parts, meta, onProgress) {
-  const summaries = [];
-  for (let i = 0; i < parts.length; i++) {
-    if (onProgress) await onProgress(i + 1, parts.length);
-    summaries.push(await askForSummary(partPrompt(toTranscript(parts[i].messages), meta, i + 1, parts.length, parts[i].date)));
-  }
-  // One part needs no merging; several parts get merged into one
-  if (summaries.length === 1) return summaries[0];
-  return askForSummary(mergePrompt(summaries, meta, parts.map((p) => p.date)));
+// It also takes one of the limited Ollama slots for the whole run, and stops
+// with a "timeout" error if the deadline passes.
+async function runSummary(parts, meta, onProgress, deadline = Date.now() + getConfig().summary.timeLimitMs) {
+  return withOllamaSlot(async () => {
+    const summaries = [];
+    for (let i = 0; i < parts.length; i++) {
+      timeLeft(deadline); // don't start a part after the deadline
+      if (onProgress) await onProgress(i + 1, parts.length);
+      const prompt = partPrompt(toTranscript(parts[i].messages), meta, i + 1, parts.length, parts[i].date);
+      summaries.push(await requestJson(prompt, normalizeSummary, deadline));
+    }
+    // One part needs no merging; several parts get merged into one
+    if (summaries.length === 1) return summaries[0];
+    return requestJson(mergePrompt(summaries, meta, parts.map((p) => p.date)), normalizeSummary, deadline);
+  });
 }
 
 // Share the MAX_PARTS budget fairly between the days of a range.
@@ -422,18 +348,20 @@ function allocateParts(counts, budget) {
  *
  * @param {string} logText - the log file contents for one channel and day
  * @param {object} options
+ *   guildName    - optional; with channelName, lets any channel name be read exactly
  *   channelName  - shown to the model and in the result
  *   date         - "YYYY-MM-DD", shown to the model and in the result
  *   includeBots  - set true to also summarize bot messages (default false)
  *   onProgress   - optional callback(part, totalParts), called before each part;
  *                  slashCommands.js uses it to show "part 2 of 5…" in Discord
+ *   deadline     - optional time (ms) to finish by; defaults to now + SUMMARY_TIME_LIMIT_SECONDS
  * @returns the summary object described at the top of this file,
  *          or null if there's nothing to summarize
  * @throws SummaryError with a user-facing message when Ollama fails
  */
-async function summarizeLog(logText, { channelName, date, includeBots = false, onProgress } = {}) {
+async function summarizeLog(logText, { guildName, channelName, date, includeBots = false, onProgress, deadline } = {}) {
   // Steps 1 and 2: parse the file and drop bot messages
-  const messages = messagesFrom(logText, includeBots);
+  const messages = messagesFrom(logText, includeBots, { guildName, channelName });
   if (!messages.length) return null;
 
   // Step 3: split into parts. If the day is too long even for MAX_PARTS, keep
@@ -448,7 +376,7 @@ async function summarizeLog(logText, { channelName, date, includeBots = false, o
 
   // Steps 4 and 5: summarize each part, then merge
   const parts = chunks.map((messages) => ({ messages, date }));
-  const summary = await runSummary(parts, { channelName, date }, onProgress);
+  const summary = await runSummary(parts, { channelName, date }, onProgress, deadline);
 
   // Add bookkeeping so the reader knows what the summary covers
   const covered = chunks.reduce((n, c) => n + c.length, 0);
@@ -460,10 +388,12 @@ async function summarizeLog(logText, { channelName, date, includeBots = false, o
  *
  * @param {Array} days - range.days from getLogRange(): [{ date, text }], oldest first
  * @param {object} options
+ *   guildName    - optional, same as summarizeLog()
  *   channelName  - shown to the model and in the result
  *   from, to     - the requested range as "YYYY-MM-DD", shown to the model
  *   includeBots  - set true to also summarize bot messages (default false)
  *   onProgress   - optional callback(part, totalParts), same as summarizeLog()
+ *   deadline     - optional, same as summarizeLog()
  * @returns the summary object described at the top of this file (plus from/to),
  *          or null if there's nothing to summarize
  * @throws SummaryError with a user-facing message when Ollama fails
@@ -472,12 +402,12 @@ async function summarizeLog(logText, { channelName, date, includeBots = false, o
  * allocateParts(). If a busy day gets fewer parts than it needs, its MOST
  * RECENT messages are kept (same rule as a single long day) and `truncated` is set.
  */
-async function summarizeRange(days, { channelName, from, to, includeBots = false, onProgress } = {}) {
+async function summarizeRange(days, { guildName, channelName, from, to, includeBots = false, onProgress, deadline } = {}) {
   // Steps 1-3 for every day: parse, filter, chunk. Days left with no messages
   // (e.g. only bot messages) are dropped.
   const perDay = (days || [])
     .map((d) => {
-      const messages = messagesFrom(d.text, includeBots);
+      const messages = messagesFrom(d.text, includeBots, { guildName, channelName });
       return { date: d.date, chunks: messages.length ? chunkMessages(messages) : [] };
     })
     .filter((d) => d.chunks.length);
@@ -494,99 +424,20 @@ async function summarizeRange(days, { channelName, from, to, includeBots = false
   });
 
   // Steps 4 and 5: summarize each part, then merge into one summary of the period
-  const summary = await runSummary(parts, { channelName, from, to }, onProgress);
+  const summary = await runSummary(parts, { channelName, from, to }, onProgress, deadline);
 
   const covered = parts.reduce((n, p) => n + p.messages.length, 0);
   const daysCovered = new Set(parts.map((p) => p.date)).size;
   return { ...summary, messageCount: covered, parts: parts.length, days: daysCovered, truncated, from, to };
 }
 
-// =============================================================================
-// Formatting for Discord
-// =============================================================================
-//
-// summaryToEmbed() returns PLAIN embed data (no discord.js objects), so this
-// file doesn't depend on discord.js and can be tested on its own. The caller
-// wraps it: new EmbedBuilder(summaryToEmbed(summary, meta)).
-
-// Escape Discord markdown so model text shows exactly as written: a topic like
-// "*urgent*" stays literal instead of turning italic, and "@everyone" can't
-// render as a mention. (slashCommands.js also blocks pings with allowedMentions.)
-const esc = (s) => s.replace(/([\\`*_~|>#[\]()<@])/g, "\\$1");
-
-// Shorten text to a maximum length, ending with "…" when cut
-const clip = (s, max) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
-
-// Bulleted list, capped at 1024 characters (Discord's limit for a field value)
-const bullets = (items) => clip(items.map((i) => `• ${i}`).join("\n"), 1024);
-
-/**
- * Turn a summary into embed data. Layout:
- *   title        "Summary of #general — 2026-11-05"
- *                (for a range, pass date as "2026-11-01 to 2026-11-07")
- *   description  the overview
- *   fields       one per topic (with its outcome), then Decisions,
- *                Action items and Open questions when there are any
- *   footer       message count, parts, and an "AI-generated" note
- *
- * Discord's embed limits, all enforced here:
- *   title 256, description 4096, field name 256, field value 1024,
- *   25 fields max, 6000 characters total across the whole embed.
- */
-function summaryToEmbed(summary, { channelName, date }) {
-  // One field per topic: the topic name as the heading, summary + outcome below
-  const fields = summary.topics.map((t) => ({
-    name: clip(esc(t.topic), 256),
-    value: clip(esc(t.summary) + (t.outcome ? `\n**Outcome:** ${esc(t.outcome)}` : ""), 1024),
-  }));
-
-  // Optional sections, only added when the model found something
-  if (summary.decisions.length) fields.push({ name: "Decisions", value: bullets(summary.decisions.map(esc)) });
-  if (summary.actionItems.length) {
-    // "• Write docs — alice (due Friday)"
-    const items = summary.actionItems.map(
-      (a) => esc(a.task) + (a.owner ? ` — ${esc(a.owner)}` : "") + (a.due ? ` (due ${esc(a.due)})` : "")
-    );
-    fields.push({ name: "Action items", value: bullets(items) });
-  }
-  if (summary.openQuestions.length) fields.push({ name: "Open questions", value: bullets(summary.openQuestions.map(esc)) });
-
-  // Footer: what the summary covers, plus a reminder that it's AI-written
-  const footerBits = [`${summary.messageCount} messages`];
-  if (summary.days > 1) footerBits.push(`${summary.days} days`);
-  if (summary.parts > 1) footerBits.push(`${summary.parts} parts`);
-  if (summary.truncated) {
-    footerBits.push(summary.days > 1 ? "busiest days shortened to fit" : "earliest messages skipped (very long day)");
-  }
-  footerBits.push("AI-generated, may contain mistakes");
-
-  const embed = {
-    color: 0x5865f2, // Discord blurple
-    title: clip(`Summary of #${channelName} — ${date}`, 256),
-    description: clip(esc(summary.overview || "No overview was produced."), 4096),
-    fields: fields.slice(0, 25),
-    footer: { text: footerBits.join(" · ") },
-  };
-
-  // The whole embed must stay under 6000 characters or Discord rejects the
-  // reply. If we're over, drop fields from the end (least important first)
-  // until it fits.
-  const total = () =>
-    embed.title.length + embed.description.length + embed.footer.text.length +
-    embed.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
-  while (total() > 5900 && embed.fields.length) embed.fields.pop();
-
-  return embed;
-}
-
-// summarizeLog, summarizeRange and summaryToEmbed are the main API. chat() is
-// exported so other features can reuse the Ollama connection. parseLog,
-// chunkMessages, allocateParts and normalizeSummary are exported mainly so
-// they can be unit-tested.
+// summarizeLog and summarizeRange are the main API. To show a summary in
+// Discord, use summaryToEmbed() from ../embeds.js. chat() is exported so other
+// features can reuse the Ollama connection. parseLog, chunkMessages,
+// allocateParts and normalizeSummary are exported mainly so they can be unit-tested.
 module.exports = {
   summarizeLog,
   summarizeRange,
-  summaryToEmbed,
   chat,
   SummaryError,
   parseLog,

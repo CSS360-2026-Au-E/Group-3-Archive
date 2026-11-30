@@ -1,0 +1,129 @@
+// Embeds: turns results into the Discord embed data the slash commands reply with.
+//
+// These functions return PLAIN embed data (no discord.js objects), so they can
+// be tested on their own. The caller wraps the result:
+//
+//   new EmbedBuilder(summaryToEmbed(summary, { channelName, date }))
+//   new EmbedBuilder(findResultsEmbed(result, scope))
+//
+// Kept separate from slashCommands.js (which handles commands) and
+// ollama/summarizer.js (which makes summaries), so each file has one job.
+// This file uses require/module.exports because deploy-commands.js loads it
+// (through slashCommands.js) without the build step.
+
+const { escapeMarkdown } = require("discord.js");
+
+// =============================================================================
+// /summary
+// =============================================================================
+
+// Escape Discord markdown so model text shows exactly as written: a topic like
+// "*urgent*" stays literal instead of turning italic, and "@everyone" can't
+// render as a mention. (slashCommands.js also blocks pings with allowedMentions.)
+const esc = (s) => s.replace(/([\\`*_~|>#[\]()<@])/g, "\\$1");
+
+// Shorten text to a maximum length, ending with "…" when cut
+const clip = (s, max) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
+
+// Bulleted list, capped at 1024 characters (Discord's limit for a field value)
+const bullets = (items) => clip(items.map((i) => `• ${i}`).join("\n"), 1024);
+
+/**
+ * Turn a summary into embed data. Layout:
+ *   title        "Summary of #general — 2026-11-05"
+ *                (for a range, pass date as "2026-11-01 to 2026-11-07")
+ *   description  the overview
+ *   fields       one per topic (with its outcome), then Decisions,
+ *                Action items and Open questions when there are any
+ *   footer       message count, parts, and an "AI-generated" note
+ *
+ * Discord's embed limits, all enforced here:
+ *   title 256, description 4096, field name 256, field value 1024,
+ *   25 fields max, 6000 characters total across the whole embed.
+ */
+function summaryToEmbed(summary, { channelName, date }) {
+  // One field per topic: the topic name as the heading, summary + outcome below
+  const fields = summary.topics.map((t) => ({
+    name: clip(esc(t.topic), 256),
+    value: clip(esc(t.summary) + (t.outcome ? `\n**Outcome:** ${esc(t.outcome)}` : ""), 1024),
+  }));
+
+  // Optional sections, only added when the model found something
+  if (summary.decisions.length) fields.push({ name: "Decisions", value: bullets(summary.decisions.map(esc)) });
+  if (summary.actionItems.length) {
+    // "• Write docs — alice (due Friday)"
+    const items = summary.actionItems.map(
+      (a) => esc(a.task) + (a.owner ? ` — ${esc(a.owner)}` : "") + (a.due ? ` (due ${esc(a.due)})` : "")
+    );
+    fields.push({ name: "Action items", value: bullets(items) });
+  }
+  if (summary.openQuestions.length) fields.push({ name: "Open questions", value: bullets(summary.openQuestions.map(esc)) });
+
+  // Footer: what the summary covers, plus a reminder that it's AI-written
+  const footerBits = [`${summary.messageCount} messages`];
+  if (summary.days > 1) footerBits.push(`${summary.days} days`);
+  if (summary.parts > 1) footerBits.push(`${summary.parts} parts`);
+  if (summary.truncated) {
+    footerBits.push(summary.days > 1 ? "busiest days shortened to fit" : "earliest messages skipped (very long day)");
+  }
+  footerBits.push("AI-generated, may contain mistakes");
+
+  const embed = {
+    color: 0x5865f2, // Discord blurple
+    title: clip(`Summary of #${channelName} — ${date}`, 256),
+    description: clip(esc(summary.overview || "No overview was produced."), 4096),
+    fields: fields.slice(0, 25),
+    footer: { text: footerBits.join(" · ") },
+  };
+
+  // The whole embed must stay under 6000 characters or Discord rejects the
+  // reply. If we're over, drop fields from the end (least important first)
+  // until it fits.
+  const total = () =>
+    embed.title.length + embed.description.length + embed.footer.text.length +
+    embed.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
+  while (total() > 5900 && embed.fields.length) embed.fields.pop();
+
+  return embed;
+}
+
+// =============================================================================
+// /find
+// =============================================================================
+
+// Most dates listed in one /find reply (an embed description holds 4096 characters)
+const FIND_MAX_DATES = 15;
+
+/**
+ * Turn a logStore.searchLogs() result into embed data.
+ *   scope - where was searched, for the footer: "#general" or "5 channel(s)"
+ *
+ * One entry per date, newest first:
+ *   **2026-11-05** · 3 message(s) · #general (2), #dev (1)
+ *   > noah: ollama timed out
+ */
+function findResultsEmbed(result, scope) {
+  const entries = result.dates.slice(0, FIND_MAX_DATES).map((day) => {
+    const where = day.channels.map((c) => `#${c.channelName} (${c.hits})`).join(", ");
+    const { author, text } = day.channels[0].sample;
+    return `**${day.date}** · ${day.hits} message(s) · ${where}\n> ${escapeMarkdown(author)}: ${escapeMarkdown(text)}`;
+  });
+
+  // Drop entries from the end if a lot of channels made it too long for one embed
+  let description = entries.join("\n\n");
+  while (description.length > 4000 && entries.length > 1) {
+    entries.pop();
+    description = entries.join("\n\n");
+  }
+
+  const shown = entries.length < result.dates.length ? ` · showing the newest ${entries.length}` : "";
+  return {
+    title: `"${result.topic}" came up on ${result.dates.length} day(s)`.slice(0, 256),
+    description,
+    footer: {
+      text: `${result.totalHits} message(s) in ${scope}, ${result.daysSearched} day(s) of logs searched${shown}. Use /log or /summary on a date for details.`,
+    },
+  };
+}
+
+module.exports = { summaryToEmbed, findResultsEmbed, FIND_MAX_DATES };
