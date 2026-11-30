@@ -8,7 +8,8 @@ configure.
 ## Features
 
 - Archives messages, including message text and references to attachments,
-  embeds, and stickers, under `logs/<server>/<channel>/<date>.txt`.
+  embeds, and stickers, under `logs/<server>/<channel>/<date>.txt`. Dates and
+  times are in UTC (see [Dates and times](#dates-and-times-utc)).
 - `/log` displays the saved log for one date or a date range of up to seven
   days.
 - `/summary` summarizes a saved log for one date or a date range using Ollama.
@@ -74,7 +75,7 @@ needed to view channels, send messages, and attach files.
 
    To fill in messages sent while the bot was offline, set
    `LOAD_RECENT_MESSAGES=true`. On startup the bot then reads the last
-   `LOAD_RECENT_DAYS` days (default 1, up to 30) from every channel and active
+   `LOAD_RECENT_DAYS` × 24 hours (default 1, up to 30) from every channel and active
    thread it can read, and adds any messages that aren't logged yet, in time
    order and without duplicates. `LOAD_RECENT_MAX_PER_CHANNEL` (default 2000)
    limits how many messages it reads per channel. The bot needs **Read Message
@@ -115,10 +116,25 @@ Do not commit `.env` or share your bot token. The repository ignores `.env` and
 | `/find` | Required `topic`; optional `channel` | Members with **Manage Messages** |
 | `/clearlog` | Required `date`; optional `channel` and `confirm` | Members with **Manage Server** |
 
-Dates can be `YYYY-MM-DD`, `today`, or `yesterday`. For `/log`, `/summary`, and `/ask`,
+Dates can be `YYYY-MM-DD`, `today`, or `yesterday`, all in UTC. For `/log`, `/summary`, and `/ask`,
 provide `to` to select an inclusive range of up to seven days. If `channel` is
 omitted, the command uses the channel where it was run. `/clearlog` affects one
 date only; without `confirm: True`, it previews the deletion.
+
+### Dates and times (UTC)
+
+Log files are named by UTC date, and each line's time is in UTC and labelled,
+for example `[2026-11-29 21:15:00 UTC]`. `today` and `yesterday` also mean the
+UTC date, so a date means the same thing wherever the bot is hosted. In Pacific
+time, the UTC date changes at 4 PM (5 PM during daylight saving), so a message
+sent at 8 PM Pacific on Nov 28 is in the `2026-11-29` log.
+
+**Upgrading from an earlier version:** older logs use local time, with no
+`UTC` label. They can still be read, searched, summarized and asked about, but
+the recent message loader doesn't recognise them. Before starting the new
+version, either move the old `logs/` folder somewhere else to start fresh, or
+start the bot once with `LOAD_RECENT_MESSAGES=false`, so recent messages aren't
+logged twice.
 
 ### Asking about a log
 

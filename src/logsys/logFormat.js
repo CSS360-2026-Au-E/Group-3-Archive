@@ -166,6 +166,13 @@ function entryTime(entry) {
   return m ? `${m[1]} ${m[2]}` : "";
 }
 
+// True if the entry's time is labelled UTC. Entries written before the switch
+// to UTC have local times and no label; they can still be read.
+const UTC_ENTRY = /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\] /;
+function isUtcEntry(entry) {
+  return UTC_ENTRY.test(String(entry));
+}
+
 // A key that is the same for two copies of the same message, used to spot
 // duplicates. It's the entry's first line (timestamp, channel, author, start
 // of the text) with link query strings removed: Discord attachment links get
@@ -222,5 +229,6 @@ module.exports = {
   parseEntry,
   entryTime,
   entryKey,
+  isUtcEntry,
   mergeLogEntries,
 };

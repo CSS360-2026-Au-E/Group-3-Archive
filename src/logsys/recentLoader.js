@@ -7,7 +7,7 @@
 //
 // Turned on in .env (off unless LOAD_RECENT_MESSAGES is "true"):
 //   LOAD_RECENT_MESSAGES=true
-//   LOAD_RECENT_DAYS=1                     how many days back to load (1-30, default 1)
+//   LOAD_RECENT_DAYS=1                     load the last N x 24 hours (1-30, default 1)
 //   LOAD_RECENT_MAX_PER_CHANNEL=2000       stop after this many messages per channel
 //
 // Usage (in bot.js, with the same LOG_OPTIONS as the logger):
@@ -30,6 +30,7 @@ const { getConfig } = require("../config");
 const FETCH_LIMIT = 100; // Discord's maximum messages per request
 const DEFAULT_DAYS = 1;
 const DEFAULT_MAX_PER_CHANNEL = 2000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Read the loader's settings from environment variables (via config.js).
@@ -98,6 +99,16 @@ async function fetchRecentMessages(channel, sinceMs, maxMessages) {
   return { messages: collected.reverse(), capped: collected.length >= maxMessages };
 }
 
+// Read a file, or "" if it doesn't exist
+async function readIfExists(filePath) {
+  try {
+    return await fs.promises.readFile(filePath, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return "";
+    throw err;
+  }
+}
+
 /**
  * Add messages to the log files, skipping ones already logged.
  * Messages are grouped by the file they belong in (one per channel per day),
@@ -117,13 +128,7 @@ async function writeMessages(messages, { logDir = "logs", splitByChannel = true,
   let added = 0;
   for (const [filePath, entries] of byFile) {
     added += await queueLogWrite(async () => {
-      let existing = "";
-      try {
-        existing = await fs.promises.readFile(filePath, "utf8");
-      } catch (err) {
-        if (err.code !== "ENOENT") throw err;
-      }
-
+      const existing = await readIfExists(filePath);
       const merged = mergeLogEntries(existing, entries);
       if (!merged.added) return 0;
 
@@ -152,17 +157,12 @@ async function loadRecentMessages(client, options = {}) {
   const days = options.days ?? DEFAULT_DAYS;
   const maxPerChannel = options.maxPerChannel ?? DEFAULT_MAX_PER_CHANNEL;
   const started = Date.now();
-  const now = new Date(options.now ?? started);
-  const cutoff = new Date(Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate()
-  ));
-  cutoff.setUTCDate(cutoff.getUTCDate() - (days - 1));
-  const sinceMs = cutoff.getTime();
+  // The last `days` x 24 hours. (Starting at midnight UTC instead would mean a
+  // restart just after midnight loads only a few minutes of history.)
+  const sinceMs = (options.now ?? started) - days * DAY_MS;
   const stats = { channels: 0, fetched: 0, added: 0, failed: 0, capped: 0, ms: 0 };
 
-  console.log(`[recent] Loading messages from the last ${days} day(s)…`);
+  console.log(`[recent] Loading messages from the last ${days * 24} hours…`);
 
   for (const guild of client.guilds.cache.values()) {
     for (const channel of await readableChannels(guild)) {
@@ -211,7 +211,7 @@ function registerRecentLoader(client, logOptions = {}, env = process.env) {
       (err) => console.error("[recent] Loading recent messages failed:", err)
     );
   });
-  console.log(`Recent message loader on: last ${settings.days} day(s), up to ${settings.maxPerChannel} per channel`);
+  console.log(`Recent message loader on: last ${settings.days * 24} hours, up to ${settings.maxPerChannel} per channel`);
 }
 
 module.exports = registerRecentLoader;
