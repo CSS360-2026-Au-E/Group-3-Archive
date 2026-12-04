@@ -134,6 +134,53 @@ const findCommand = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages) // same as /log: sample lines reveal log content
   .setDMPermission(false);
 
+const helpCommand = new SlashCommandBuilder()
+  .setName("help")
+  .setDescription("Show available commands and how to use them")
+  .setDMPermission(false);
+
+const commands = [logCommand, clearLogCommand, summaryCommand, askCommand, findCommand, helpCommand];
+
+function commandPermissionLabel(command) {
+  if (!command.default_member_permissions) return null;
+
+  const permissions = BigInt(command.default_member_permissions);
+  if (permissions & PermissionFlagsBits.ManageGuild) return "Requires Manage Server.";
+  if (permissions & PermissionFlagsBits.ManageMessages) return "Requires Manage Messages.";
+  return "Requires additional server permissions.";
+}
+
+function buildHelpEmbed() {
+  const fields = commands.map((builder) => {
+    const command = builder.toJSON();
+    const usage = (command.options ?? [])
+      .map((option) => (option.required ? `<${option.name}>` : `[${option.name}]`))
+      .join(" ");
+    const optionDetails = (command.options ?? [])
+      .map((option) => `• \`${option.name}\` (${option.required ? "required" : "optional"}): ${option.description}`)
+      .join("\n");
+    const permission = commandPermissionLabel(command);
+    const value = [
+      `**Usage:** \`/${command.name}${usage ? ` ${usage}` : ""}\``,
+      command.description,
+      optionDetails ? `**Options**\n${optionDetails}` : "",
+      permission,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    return { name: `/${command.name}`, value };
+  });
+
+  return new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle("Available commands")
+    .setDescription(
+      "Required options use `<name>`; optional options use `[name]`. Option descriptions explain accepted values and defaults."
+    )
+    .addFields(fields);
+}
+
 // ---------- Handlers (call logStore, then reply) ----------
 
 // Picked channel, or the one the command was used in; null if the user can't see it
@@ -380,6 +427,10 @@ async function handleFind(interaction, store) {
   return interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
 }
 
+async function handleHelp(interaction) {
+  return interaction.editReply({ embeds: [buildHelpEmbed()] });
+}
+
 // Command name -> handler
 const handlers = {
   log: handleLog,
@@ -387,6 +438,7 @@ const handlers = {
   summary: handleSummary,
   ask: handleAsk,
   find: handleFind,
+  help: handleHelp,
 };
 
 function registerSlashCommands(client, store) {
@@ -418,7 +470,8 @@ function registerSlashCommands(client, store) {
 
 // Definitions are exported for deploy-commands.js
 module.exports = {
-  commands: [logCommand, clearLogCommand, summaryCommand, askCommand, findCommand],
+  commands,
+  buildHelpEmbed,
   registerSlashCommands,
   formatSlashError,
 };

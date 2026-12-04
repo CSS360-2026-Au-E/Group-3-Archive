@@ -18,6 +18,7 @@ configure.
   you can see or in one channel.
 - `/clearlog` previews log deletion and requires explicit confirmation before
   deleting a day's log.
+- `/help` displays the available commands, their options, and permission requirements.
 - Greets new members in an available text channel.
 
 Logs are stored on the machine running the bot. Keep the `logs/` directory on
@@ -110,6 +111,7 @@ Do not commit `.env` or share your bot token. The repository ignores `.env` and
 
 | Command | Options | Access |
 | --- | --- | --- |
+| `/help` | None | All server members |
 | `/log` | Required `date`; optional `to` and `channel` | Members with **Manage Messages** |
 | `/summary` | Required `date`; optional `to` and `channel` | Members with **Manage Messages** |
 | `/ask` | Required `question` and `date`; optional `to` and `channel` | Members with **Manage Messages** |
