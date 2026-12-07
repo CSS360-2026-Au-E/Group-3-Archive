@@ -5,13 +5,15 @@
 //
 //   new EmbedBuilder(summaryToEmbed(summary, { channelName, date }))
 //   new EmbedBuilder(findResultsEmbed(result, scope))
+//   new EmbedBuilder(askResultEmbed(result, { channelName, period }))
+//   new EmbedBuilder(helpEmbed(commands.map((c) => c.toJSON())))
 //
-// Kept separate from slashCommands.js (which handles commands) and
-// ollama/summarizer.js (which makes summaries), so each file has one job.
+// Kept separate from the commands (commands/) and ollama/ (which makes
+// summaries and answers), so each file has one job.
 // This file uses require/module.exports because deploy-commands.js loads it
 // (through slashCommands.js) without the build step.
 
-const { escapeMarkdown } = require("discord.js");
+const { escapeMarkdown, PermissionFlagsBits } = require("discord.js");
 
 // =============================================================================
 // /summary
@@ -19,7 +21,7 @@ const { escapeMarkdown } = require("discord.js");
 
 // Escape Discord markdown so model text shows exactly as written: a topic like
 // "*urgent*" stays literal instead of turning italic, and "@everyone" can't
-// render as a mention. (slashCommands.js also blocks pings with allowedMentions.)
+// render as a mention. (The commands also block pings with allowedMentions.)
 const esc = (s) => s.replace(/([\\`*_~|>#[\]()<@])/g, "\\$1");
 
 // Shorten text to a maximum length, ending with "…" when cut
@@ -126,4 +128,70 @@ function findResultsEmbed(result, scope) {
   };
 }
 
-module.exports = { summaryToEmbed, findResultsEmbed, FIND_MAX_DATES };
+// =============================================================================
+// /ask
+// =============================================================================
+
+/**
+ * The answer, then the messages it cites, so users can check them in /log.
+ * @param {{ answer: string, sources: { author: string, date: string, time: string }[] }} result - from askLogs()
+ * @param {{ channelName: string, period: string }} meta
+ */
+function askResultEmbed(result, { channelName, period }) {
+  const sources = result.sources.map(({ author, date, time }) => `- ${escapeMarkdown(author)} · ${date} ${time}`);
+  return {
+    title: `#${channelName} · ${period}`,
+    description: `${escapeMarkdown(result.answer)}\n\n**Sources in /log**\n${sources.join("\n")}`,
+  };
+}
+
+// =============================================================================
+// /help
+// =============================================================================
+
+// The permission line for a command, or null if anyone can use it
+function commandPermissionLabel(command) {
+  if (!command.default_member_permissions) return null;
+
+  const permissions = BigInt(command.default_member_permissions);
+  if (permissions & PermissionFlagsBits.ManageGuild) return "Requires Manage Server.";
+  if (permissions & PermissionFlagsBits.ManageMessages) return "Requires Manage Messages.";
+  return "Requires additional server permissions.";
+}
+
+/**
+ * One field per command: usage, description, options and required permission.
+ * Built from the command definitions, so it never goes out of date.
+ * @param {object[]} commands - each command's definition as JSON (builder.toJSON())
+ */
+function helpEmbed(commands) {
+  const fields = commands.map((command) => {
+    const usage = (command.options ?? [])
+      .map((option) => (option.required ? `<${option.name}>` : `[${option.name}]`))
+      .join(" ");
+    const optionDetails = (command.options ?? [])
+      .map((option) => `• \`${option.name}\` (${option.required ? "required" : "optional"}): ${option.description}`)
+      .join("\n");
+    const permission = commandPermissionLabel(command);
+    const value = [
+      `**Usage:** \`/${command.name}${usage ? ` ${usage}` : ""}\``,
+      command.description,
+      optionDetails ? `**Options**\n${optionDetails}` : "",
+      permission,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    return { name: `/${command.name}`, value };
+  });
+
+  return {
+    color: 0x5865f2,
+    title: "Available commands",
+    description:
+      "Required options use `<name>`; optional options use `[name]`. Option descriptions explain accepted values and defaults.",
+    fields,
+  };
+}
+
+module.exports = { summaryToEmbed, findResultsEmbed, askResultEmbed, helpEmbed, FIND_MAX_DATES };

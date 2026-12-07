@@ -123,6 +123,12 @@ provide `to` to select an inclusive range of up to seven days. If `channel` is
 omitted, the command uses the channel where it was run. `/clearlog` affects one
 date only; without `confirm: True`, it previews the deletion.
 
+While you type in a `date` or `to` option, Discord suggests the days that
+have logs for that channel, closest to what you've typed first, with each
+day's message count (for example `Today · 2026-12-06 · 42 message(s)`). Pick
+one, or keep typing a date yourself. For `to`, only days within the range limit
+after the start date are suggested.
+
 ### Dates and times (UTC)
 
 Log files are named by UTC date, and each line's time is in UTC and labelled,
@@ -163,9 +169,36 @@ npm run coverage  # Run tests and generate coverage reports
 
 ## Deployment
 
-For container setup and the GitHub Actions image publishing workflow, see
-[DEPLOYMENT.md](./DEPLOYMENT.md). The bot writes logs to `/app/logs` in the
-container, so mount that directory on persistent storage.
+### Container image (GitHub Actions)
+
+The workflow in `.github/workflows/build-and-deploy.yml` builds the application
+and Docker image for pull requests targeting `main` or `release`. On pushes to
+either branch, version tags matching `v*`, and manually started runs, it
+publishes the image to GitHub Container Registry (GHCR). The default branch also
+gets the `latest` tag; branch and version builds get their own tags. Images are
+not published for pull requests.
+
+The workflow uses the repository's `GITHUB_TOKEN`, so no Docker Hub credentials
+are needed. Make sure GitHub Actions is allowed to write packages in the
+repository or organization settings. The workflow publishes the image but does
+not restart any hosting service; configure your host to pull
+`ghcr.io/OWNER/REPOSITORY:TAG`.
+
+### Running the container
+
+Replace `OWNER/REPOSITORY` with the GitHub repository path, then run the image
+with your `.env` file and a persistent volume for the logs:
+
+```sh
+docker run -d --name archivebot --restart unless-stopped \
+  --env-file .env \
+  -v archivebot-logs:/app/logs \
+  ghcr.io/OWNER/REPOSITORY:latest
+```
+
+The bot writes logs to `/app/logs` in the container, so keep that directory on
+persistent storage. Register the slash commands with `npm run deploy` (see
+Setup) before the first start.
 
 For an overview of the application's modules and data flow, see
-[ARCHITECTURE.md](./ARCHITECTURE.md).
+[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
