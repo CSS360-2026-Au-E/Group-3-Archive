@@ -1,8 +1,46 @@
 const assert = require("assert");
+const { EventEmitter } = require("events");
+const { Events } = require("discord.js");
 
 const { LogInputError } = require("../src/logsys/logStore");
 const { SummaryError } = require("../src/ollama/summarizer");
-const { formatSlashError } = require("../src/slashCommands");
+const { buildHelpEmbed, commands, formatSlashError, registerSlashCommands } = require("../src/slashCommands");
+
+describe("/help command", function () {
+  it("replies privately when invoked in a server", async function () {
+    const client = new EventEmitter();
+    registerSlashCommands(client, {});
+    const [handler] = client.listeners(Events.InteractionCreate);
+    const replies = [];
+
+    await handler({
+      commandName: "help",
+      isChatInputCommand: () => true,
+      inGuild: () => true,
+      deferReply: async (reply) => replies.push(reply),
+      editReply: async (reply) => replies.push(reply),
+    });
+
+    assert.deepStrictEqual(replies[0], { ephemeral: true });
+    assert.deepStrictEqual(replies[1].embeds[0].data.fields.map(({ name }) => name), commands.map((command) => `/${command.name}`));
+  });
+
+  it("lists every registered command with usage and option descriptions", function () {
+    const help = buildHelpEmbed().toJSON();
+    const commandNames = commands.map((command) => `/${command.name}`);
+
+    assert.deepStrictEqual(help.fields.map((field) => field.name), commandNames);
+    assert.match(help.fields.find((field) => field.name === "/ask").value, /Usage:.*<question> <date>/);
+    assert.match(help.fields.find((field) => field.name === "/ask").value, /Question about the log/);
+    assert.ok(help.fields.find((field) => field.name === "/help").value.includes("`/help`"));
+  });
+
+  it("is available without a command-specific permission requirement", function () {
+    const help = commands.find((command) => command.name === "help").toJSON();
+
+    assert.strictEqual(help.default_member_permissions, undefined);
+  });
+});
 
 describe("Slash command error messages", function () {
   it("shows invalid input without a generic failure", function () {
