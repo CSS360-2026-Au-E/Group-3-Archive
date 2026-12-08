@@ -353,7 +353,7 @@ function allocateParts(counts, budget) {
  *   date         - "YYYY-MM-DD", shown to the model and in the result
  *   includeBots  - set true to also summarize bot messages (default false)
  *   onProgress   - optional callback(part, totalParts), called before each part;
- *                  slashCommands.js uses it to show "part 2 of 5…" in Discord
+ *                  commands/summary.js uses it to show "part 2 of 5…" in Discord
  *   deadline     - optional time (ms) to finish by; defaults to now + SUMMARY_TIME_LIMIT_SECONDS
  * @returns the summary object described at the top of this file,
  *          or null if there's nothing to summarize
