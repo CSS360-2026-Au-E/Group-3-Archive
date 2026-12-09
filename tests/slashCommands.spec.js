@@ -1,6 +1,7 @@
 const assert = require("assert");
 const { EventEmitter } = require("events");
 const { Events } = require("discord.js");
+const axios = require("axios");
 
 const { LogInputError } = require("../src/logsys/logStore");
 const { SummaryError } = require("../src/ollama/summarizer");
@@ -39,6 +40,60 @@ describe("/help command", function () {
     const help = commands.find((command) => command.name === "help").toJSON();
 
     assert.strictEqual(help.default_member_permissions, undefined);
+  });
+});
+
+describe("/health command", function () {
+  let realGet;
+  let model;
+
+  before(function () {
+    realGet = axios.get;
+    model = process.env.OLLAMA_MODEL;
+  });
+
+  afterEach(function () {
+    axios.get = realGet;
+    if (model === undefined) delete process.env.OLLAMA_MODEL;
+    else process.env.OLLAMA_MODEL = model;
+  });
+
+  it("is registered and available without a command-specific permission", function () {
+    const health = commands.find((command) => command.name === "health");
+    assert.ok(health);
+    assert.strictEqual(health.toJSON().default_member_permissions, undefined);
+  });
+
+  it("checks log storage and Ollama and replies privately", async function () {
+    process.env.OLLAMA_MODEL = "test-model";
+    axios.get = async (url) => {
+      assert.match(url, /\/api\/tags$/);
+      return { data: { models: [{ name: "test-model:latest" }] } };
+    };
+
+    const client = new EventEmitter();
+    registerSlashCommands(client, {
+      getLog: async () => null,
+    });
+    const [handler] = client.listeners(Events.InteractionCreate);
+    const replies = [];
+
+    await handler({
+      commandName: "health",
+      isChatInputCommand: () => true,
+      inGuild: () => true,
+      client: { ws: { status: 0 } },
+      guild: { name: "Test Guild" },
+      channel: { name: "general" },
+      deferReply: async (reply) => replies.push(reply),
+      editReply: async (reply) => replies.push(reply),
+    });
+
+    assert.deepStrictEqual(replies[0], { ephemeral: true });
+    const fields = replies[1].embeds[0].data.fields;
+    assert.deepStrictEqual(fields.map((field) => field.name), ["Discord", "Log Storage", "Ollama"]);
+    assert.match(fields.find((field) => field.name === "Log Storage").value, /readable/i);
+    assert.match(fields.find((field) => field.name === "Ollama").value, /available/i);
   });
 });
 
