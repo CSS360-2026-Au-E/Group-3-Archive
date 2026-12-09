@@ -30,6 +30,7 @@ const { LogInputError } = require("./logsys/logStore");
 const { MAX_RANGE_DAYS } = require("./logsys/logUtils");
 const { askLogs, MAX_QUESTION_LENGTH } = require("./ollama/ask");
 const { summarizeLog, summarizeRange } = require("./ollama/summarizer");
+const { checkOllama } = require("./ollama/client");
 const { summaryToEmbed, findResultsEmbed } = require("./embeds");
 const { formatSlashError, sendCommandError, logCommandError } = require("./slashErrors");
 
