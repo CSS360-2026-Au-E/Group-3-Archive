@@ -29,21 +29,8 @@
 // This file uses require/module.exports because deploy-commands.js loads it
 // without the build step.
 
-const {
-  Events,
-  SlashCommandBuilder,
-  PermissionFlagsBits,
-  ChannelType,
-  AttachmentBuilder,
-  EmbedBuilder,
-  escapeMarkdown,
-} = require("discord.js");
-const { LogInputError } = require("./logsys/logStore");
-const { MAX_RANGE_DAYS } = require("./logsys/logUtils");
-const { askLogs, MAX_QUESTION_LENGTH } = require("./ollama/ask");
-const { summarizeLog, summarizeRange } = require("./ollama/summarizer");
-const { checkOllama } = require("./ollama/client");
-const { summaryToEmbed, findResultsEmbed } = require("./embeds");
+const { Events, EmbedBuilder } = require("discord.js");
+const { helpEmbed } = require("./embeds");
 const { formatSlashError, sendCommandError, logCommandError } = require("./slashErrors");
 
 // In the order /help lists them
@@ -54,101 +41,27 @@ const COMMAND_MODULES = [
   require("./commands/ask"),
   require("./commands/find"),
   require("./commands/help"),
+  require("./commands/health"),
 ];
 
 // Definitions, for deploy-commands.js and /help
 const commands = COMMAND_MODULES.map((command) => command.data);
 
-const helpCommand = new SlashCommandBuilder()
-  .setName("help")
-  .setDescription("Show available commands and how to use them")
-  .setDMPermission(false);
-
-const healthCommand = new SlashCommandBuilder()
-  .setName("health")
-  .setDescription("Check whether Discord, log storage, and Ollama are working")
-  .setDMPermission(false);
-
-const commands = [logCommand, clearLogCommand, summaryCommand, askCommand, findCommand, helpCommand, healthCommand];
-
-function commandPermissionLabel(command) {
-  if (!command.default_member_permissions) return null;
-
 // Command name -> autocomplete handler, for commands that have one
 const autocompleters = Object.fromEntries(
-  COMMAND_MODULES.filter((command) => command.autocomplete).map((command) => [command.data.name, command.autocomplete])
+  COMMAND_MODULES.filter((command) => command.autocomplete).map((command) => [
+    command.data.toJSON().name,
+    command.autocomplete,
+  ])
+);
+
+const handlers = Object.fromEntries(
+  COMMAND_MODULES.map((command) => [command.data.toJSON().name, command.execute])
 );
 
 function buildHelpEmbed() {
   return new EmbedBuilder(helpEmbed(commands.map((command) => command.toJSON())));
 }
-
-async function handleHelp(interaction) {
-  return interaction.editReply({ embeds: [buildHelpEmbed()] });
-}
-
-async function handleHealth(interaction, store) {
-  const discordOnline =
-    interaction.client?.ws?.status === undefined || interaction.client.ws.status === 0;
-
-  let archiveStatus = "online";
-  let archiveDetail = "Log storage is readable";
-  try {
-    if (typeof store?.getLog !== "function") {
-      archiveStatus = "unavailable";
-      archiveDetail = "Log store is not available";
-    } else {
-      await store.getLog({ guild: interaction.guild, channel: interaction.channel, date: "today" });
-    }
-  } catch (err) {
-    archiveStatus = "unavailable";
-    archiveDetail = "Log storage could not be read";
-  }
-
-  const ollama = await checkOllama();
-
-  const severe =
-    !discordOnline ||
-    archiveStatus !== "online" ||
-    ollama.status === "unavailable";
-  const warning =
-    ollama.status === "not_configured" || ollama.status === "model_missing";
-  const embedColor = severe ? 0xed4245 : warning ? 0xfaa61a : 0x57f287;
-
-  const discordValue = discordOnline ? "✅ Online" : "❌ Offline";
-  const archiveValue =
-    archiveStatus === "online" ? `✅ ${archiveDetail}` : `❌ ${archiveDetail}`;
-  const ollamaValue =
-    ollama.status === "online"
-      ? `✅ ${ollama.detail}`
-      : ollama.status === "not_configured"
-        ? `⚠️ ${ollama.detail}`
-        : ollama.status === "model_missing"
-          ? `⚠️ ${ollama.detail}`
-          : `❌ ${ollama.detail}`;
-
-  const embed = new EmbedBuilder()
-    .setColor(embedColor)
-    .setTitle("Archive Bot Health")
-    .addFields(
-      { name: "Discord", value: discordValue, inline: true },
-      { name: "Log Storage", value: archiveValue, inline: true },
-      { name: "Ollama", value: ollamaValue, inline: false }
-    );
-
-  return interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
-}
-
-// Command name -> handler
-const handlers = {
-  log: handleLog,
-  clearlog: handleClearLog,
-  summary: handleSummary,
-  ask: handleAsk,
-  find: handleFind,
-  help: handleHelp,
-  health: handleHealth,
-};
 
 function registerSlashCommands(client, store) {
   client.on(Events.InteractionCreate, async (interaction) => {
