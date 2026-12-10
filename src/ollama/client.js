@@ -51,14 +51,12 @@ async function checkOllama() {
   try {
     const res = await axios.get(`${ollamaBaseUrl()}/api/tags`, { timeout: 5000 });
     const models = Array.isArray(res.data?.models) ? res.data.models : [];
+    // "qwen2.5" and "qwen2.5:latest" are the same model; "qwen2.5:7b" is not
+    const fullName = (name) => (name.includes(":") ? name : `${name}:latest`);
     const names = new Set(
-      models
-        .map((model) => model?.name ?? model?.model)
-        .filter(Boolean)
-        .map((name) => name.split(":")[0])
+      models.map((model) => model?.name ?? model?.model).filter(Boolean).map(fullName)
     );
-    const configuredName = ollama.model.split(":")[0];
-    if (!names.has(configuredName)) {
+    if (!names.has(fullName(ollama.model))) {
       return { status: "model_missing", detail: `Model "${ollama.model}" is not pulled` };
     }
     return { status: "online", detail: `Model "${ollama.model}" is available` };
