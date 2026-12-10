@@ -9,30 +9,29 @@ const data = new SlashCommandBuilder()
   .setDMPermission(false);
 
 async function execute(interaction, store) {
-  const discordOnline =
-    interaction.client?.ws?.status === undefined || interaction.client.ws.status === 0;
+  // The command is running, so the bot is connected; the ping shows how healthy that is
+  const ping = Math.round(interaction.client?.ws?.ping ?? -1); // -1 until the first heartbeat
+  const slowDiscord = ping > 500;
 
   let archiveStatus = "online";
-  let archiveDetail = "Log storage is readable";
+  let archiveDetail = "Log storage is readable and writable";
   try {
-    if (typeof store?.getLog !== "function") {
-      archiveStatus = "unavailable";
-      archiveDetail = "Log store is not available";
-    } else {
-      await store.getLog({ guild: interaction.guild, channel: interaction.channel, date: "today" });
-    }
+    await store.checkStorage();
   } catch (err) {
-    console.warn("[health] Log storage check failed:", err);
+    console.warn("[health] Log storage check failed:", err.message);
     archiveStatus = "unavailable";
-    archiveDetail = "Log storage could not be read";
+    archiveDetail = "Log storage can't be read or written";
   }
 
   const ollama = await checkOllama();
-  const severe = !discordOnline || archiveStatus !== "online" || ollama.status === "unavailable";
-  const warning = ollama.status === "not_configured" || ollama.status === "model_missing";
+  const severe = archiveStatus !== "online" || ollama.status === "unavailable";
+  const warning = slowDiscord || ollama.status === "not_configured" || ollama.status === "model_missing";
   const embedColor = severe ? 0xed4245 : warning ? 0xfaa61a : 0x57f287;
 
-  const discordValue = discordOnline ? "✅ Online" : "❌ Offline";
+  const discordValue =
+    ping < 0 ? "⚠️ Connected (ping not measured yet)"
+    : slowDiscord ? `⚠️ Slow (${ping} ms)`
+    : `✅ Online (${ping} ms)`;
   const archiveValue = archiveStatus === "online" ? `✅ ${archiveDetail}` : `❌ ${archiveDetail}`;
   const ollamaValue =
     ollama.status === "online"
