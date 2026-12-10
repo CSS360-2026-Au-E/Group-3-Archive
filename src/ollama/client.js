@@ -36,6 +36,41 @@ function chatUrl() {
   return base.endsWith("/api/chat") ? base : `${base}/api/chat`;
 }
 
+function ollamaBaseUrl() {
+  const base = getConfig().ollama.url.replace(/\/+$/, "");
+  return base.endsWith("/api/chat") ? base.slice(0, -"/api/chat".length) : base;
+}
+
+// Check Ollama without generating a model response. Used by /health.
+async function checkOllama() {
+  const { ollama } = getConfig();
+  if (!ollama.model) {
+    return { status: "not_configured", detail: "OLLAMA_MODEL is not set" };
+  }
+
+  try {
+    const res = await axios.get(`${ollamaBaseUrl()}/api/tags`, { timeout: 5000 });
+    const models = Array.isArray(res.data?.models) ? res.data.models : [];
+    // "qwen2.5" and "qwen2.5:latest" are the same model; "qwen2.5:7b" is not
+    const fullName = (name) => (name.includes(":") ? name : `${name}:latest`);
+    const names = new Set(
+      models.map((model) => model?.name ?? model?.model).filter(Boolean).map(fullName)
+    );
+    if (!names.has(fullName(ollama.model))) {
+      return { status: "model_missing", detail: `Model "${ollama.model}" is not pulled` };
+    }
+    return { status: "online", detail: `Model "${ollama.model}" is available` };
+  } catch (err) {
+    if (UNREACHABLE.has(err.code) || err.code === "ECONNABORTED" || err.code === "ETIMEDOUT") {
+      return { status: "unavailable", detail: "Ollama is unreachable" };
+    }
+    if (err.response) {
+      return { status: "unavailable", detail: `Ollama returned HTTP ${err.response.status}` };
+    }
+    return { status: "unavailable", detail: "Ollama is unreachable" };
+  }
+}
+
 // Network errors that mean "Ollama isn't there"
 const UNREACHABLE = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ECONNRESET", "EAI_AGAIN"]);
 
@@ -129,4 +164,4 @@ async function requestJson(messages, validate, deadline = Infinity) {
   }
 }
 
-module.exports = { chat, SummaryError, withOllamaSlot, timeLeft, requestJson };
+module.exports = { chat, checkOllama, SummaryError, withOllamaSlot, timeLeft, requestJson };
