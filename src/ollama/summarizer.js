@@ -68,6 +68,7 @@
 // =============================================================================
 
 const { chat, SummaryError, withOllamaSlot, timeLeft, requestJson } = require("./client");
+const { SUMMARY_SCHEMA } = require("./summarySchema");
 const { splitLogEntries, parseEntry } = require("../logsys/logFormat");
 const { getConfig } = require("../config");
 
@@ -198,7 +199,7 @@ function partPrompt(transcript, meta, index, total, partDate) {
   else if (total > 1) where = `This is part ${index} of ${total} of the day's log, in time order.`;
   else where = "This is the full day's log.";
   return [
-    { role: "system", content: `${RULES}\nUse 1 to 6 topics.` },
+    { role: "system", content: `${RULES}\nUse up to 6 topics.` },
     { role: "user", content: `Channel: #${meta.channelName}\n${periodLine(meta)}\n${where}\n\n${transcript}` },
   ];
 }
@@ -218,7 +219,7 @@ function mergePrompt(partSummaries, meta, partDates = []) {
 You are given JSON summaries of consecutive parts of ${source}, in time order.
 Merge them into ONE summary of the whole ${scope}:
 - write a new overview covering the whole ${scope}
-- combine topics that are the same subject; keep the 3 to 8 most important
+- combine topics that are the same subject; keep up to 8 of the most important
 - keep every distinct decision and action item, without duplicates
 - drop open questions that a later part answered${extra}`,
     },
@@ -298,11 +299,12 @@ async function runSummary(parts, meta, onProgress, deadline = Date.now() + getCo
       timeLeft(deadline); // don't start a part after the deadline
       if (onProgress) await onProgress(i + 1, parts.length);
       const prompt = partPrompt(toTranscript(parts[i].messages), meta, i + 1, parts.length, parts[i].date);
-      summaries.push(await requestJson(prompt, normalizeSummary, deadline));
+      summaries.push(await requestJson(prompt, normalizeSummary, deadline, { schema: SUMMARY_SCHEMA }));
     }
     // One part needs no merging; several parts get merged into one
     if (summaries.length === 1) return summaries[0];
-    return requestJson(mergePrompt(summaries, meta, parts.map((p) => p.date)), normalizeSummary, deadline);
+    const prompt = mergePrompt(summaries, meta, parts.map((p) => p.date));
+    return requestJson(prompt, normalizeSummary, deadline, { schema: SUMMARY_SCHEMA });
   });
 }
 

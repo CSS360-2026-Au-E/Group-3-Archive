@@ -63,7 +63,25 @@ describe("Summarizer (summarizer.js)", function () {
       assert.strictEqual(await chat([{ role: "user", content: "hi" }]), "hello");
       assert.strictEqual(calls[0].url, "http://127.0.0.1:11434/api/chat");
       assert.strictEqual(calls[0].body.model, "qwen2.5");
+      assert.ok(!Object.hasOwn(calls[0].body, "format"));
     });
+  });
+
+  it("sends the summary schema to Ollama for each part and the merge", async function () {
+    process.env.SUMMARY_CHUNK_CHARS = "1000";
+    const longLog = [1, 2].map((i) => line(`10:0${i}:00`, `noah: ${"x".repeat(700)}`)).join("\n");
+    fakeOllama(() => GOOD_REPLY);
+
+    assert.strictEqual((await summarizeLog(longLog, META)).parts, 2);
+    assert.strictEqual(calls.length, 3);
+    assert.match(calls[2].body.messages[0].content, /Merge them into ONE summary/);
+    const format = calls[0].body.format;
+    assert.strictEqual(format.type, "object");
+    assert.deepStrictEqual([...format.required].sort(), Object.keys(JSON.parse(GOOD_REPLY)).sort());
+    assert.strictEqual(format.properties.overview.minLength, 1);
+    assert.deepStrictEqual(format.properties.topics.items.required, ["topic", "summary", "outcome"]);
+    assert.deepStrictEqual(format.properties.actionItems.items.required, ["task", "owner", "due"]);
+    for (const call of calls) assert.deepStrictEqual(call.body.format, format);
   });
 
   describe("error kinds", function () {
