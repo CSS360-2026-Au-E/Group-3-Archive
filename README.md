@@ -19,6 +19,7 @@ configure.
 - `/clearlog` previews log deletion and requires explicit confirmation before
   deleting a day's log.
 - `/help` displays the available commands, their options, and permission requirements.
+- `/health` reports Discord, log storage, and Ollama availability.
 - Greets new members in an available text channel.
 
 Logs are stored on the machine running the bot. Keep the `logs/` directory on
@@ -117,6 +118,7 @@ Do not commit `.env` or share your bot token. The repository ignores `.env` and
 | `/ask` | Required `question` and `date`; optional `to` and `channel` | Members with **Manage Messages** |
 | `/find` | Required `topic`; optional `channel` | Members with **Manage Messages** |
 | `/clearlog` | Required `date`; optional `channel` and `confirm` | Members with **Manage Server** |
+| `/health` | None | All server members |
 
 Dates can be `YYYY-MM-DD`, `today`, or `yesterday`, all in UTC. For `/log`, `/summary`, and `/ask`,
 provide `to` to select an inclusive range of up to seven days. If `channel` is

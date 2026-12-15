@@ -249,7 +249,14 @@ module.exports = function createLogStore(options = {}) {
     return { topic: String(topic).trim(), channelsSearched: seen.size, daysSearched, totalHits, dates };
   }
 
-  return { getLog, getLogRange, clearLog, listDates, searchLogs, parseDate };
+  // Can the bot write logs? Creates the folder if it's missing, then checks
+  // it can be read and written. Throws if not. Used by /health.
+  async function checkStorage() {
+    await fs.promises.mkdir(logDir, { recursive: true });
+    await fs.promises.access(logDir, fs.constants.R_OK | fs.constants.W_OK);
+  }
+
+  return { getLog, getLogRange, clearLog, listDates, searchLogs, parseDate, checkStorage };
 };
 
 module.exports.LogInputError = LogInputError;
