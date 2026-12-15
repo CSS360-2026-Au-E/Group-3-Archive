@@ -22,6 +22,29 @@ As a Discord server member, I want Archive Bot to produce structured summaries o
 
 The regression tests cover missing and blank fields, malformed nested items, valid empty arrays, retries for both log parts and the merge, and the private error reply after a second invalid result. Tests also check that the retry gets only the time left before the original deadline, stops when the deadline's safety margin is reached, and keeps the shared Ollama slot until it finishes. The `/ask` test verifies that the original prompt, JSON mode, and legacy citation format still work on retry.
 
+### Before-and-after regression screenshots
+
+The same five tests produced **1 passing and 4 failing** on the original implementation at `0226231`, then **5 passing** with the fix. Both versions detected invalid JSON syntax. The original implementation accepted structurally invalid JSON such as `{}` and failed to recover from an invalid part or merge response.
+
+From the repository root with dependencies installed, run the tests against the old code in a temporary directory. Take the first screenshot with `4 failing` and `Missing expected rejection` visible.
+
+```sh
+proof_dir=$(mktemp -d /tmp/archivebot-task7.XXXXXX)
+git archive 0226231 | tar -x -C "$proof_dir"
+ln -s "$PWD/node_modules" "$proof_dir/node_modules"
+cp tests/summarizer.spec.js "$proof_dir/tests/summarizer.spec.js"
+cases="an empty object|a malformed topic|adds corrective instructions|retries the merge|reply isn't JSON"
+printf '\nBefore the fix (0226231)\n'
+(cd "$proof_dir" && npm test -- --grep "$cases")
+```
+
+In the same terminal, run the same cases on the feature branch. Take the second screenshot with the test names and `5 passing` visible.
+
+```sh
+printf '\nAfter the fix (%s)\n' "$(git rev-parse --short HEAD)"
+npm test -- --grep "$cases"
+```
+
 ## Local Ollama smoke test
 
 Ollama 0.40.19 with the installed `qwen2.5` model passed a single-day summary, a two-day summary with a merge, and a question with a saved-message citation. The smoke test used synthetic logs. The automated tests exercise corrective retries with deterministic failures.
@@ -76,6 +99,12 @@ NODE
 
 ## Live Discord verification
 
-Live Discord verification is still pending. The automated command test calls the real slash-command handler with a simulated Discord interaction and an Ollama stub. It verifies that the handler edits the private reply to show the readable error after two malformed responses.
+The screenshots from the December 15, 2026 Discord test show the following results.
 
-In a test Discord server running this build, use `/summary` on a saved test log for one date and then for two dates containing messages. Confirm that the reply has a readable overview and the correct date or range. Use `/ask` on the same log and compare its cited message with `/log`.
+| Check | Screenshot evidence |
+| --- | --- |
+| Single-day `/summary` | The private reply summarized two test messages, preserving the Friday 3 PM decision and the action to book Room 204 by Thursday. |
+| Date-range `/summary` | The reply covered December 10–15 and reported 18 messages across two days and two parts. |
+| `/ask` compatibility | A private answer showed two timestamped source references. Other queries returned the message that no answer was found in the log. |
+
+Corrective retries and the private error after a second invalid response were verified in automated tests using simulated Ollama replies.
