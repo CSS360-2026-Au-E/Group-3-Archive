@@ -27,7 +27,7 @@
 //   4. Map     - summarize each part on its own
 //   5. Reduce  - if there was more than one part, merge the part summaries
 //                into one summary of the whole day
-//   6. Validate- clean up the model's JSON so bad output can't break anything
+//   6. Validate- check each part and the merged summary before formatting
 //
 //   Steps 3-5 are why a long day isn't cut off: instead of sending only the
 //   first N characters, every message gets summarized, a piece at a time.
@@ -68,7 +68,7 @@
 // =============================================================================
 
 const { chat, SummaryError, withOllamaSlot, timeLeft, requestJson } = require("./client");
-const { SUMMARY_SCHEMA } = require("./summarySchema");
+const { SUMMARY_SCHEMA, validateSummaryShape } = require("./summarySchema");
 const { splitLogEntries, parseEntry } = require("../logsys/logFormat");
 const { getConfig } = require("../config");
 
@@ -152,8 +152,7 @@ function chunkMessages(messages, chunkChars = getConfig().summary.chunkChars) {
 //   - "system": the rules and the exact JSON shape we want back
 //   - "user":   the actual content (a part of the log, or the part summaries)
 //
-// To change what the summary contains, edit SHAPE and RULES - and then update
-// normalizeSummary() and summaryToEmbed() below to match.
+// Keep the example and formatting aligned with the fields in summarySchema.js.
 
 // The JSON shape the model must return. Writing it as an example (rather than
 // describing it in words) makes small local models far more reliable.
@@ -181,6 +180,13 @@ Only list something as a decision or action item if the log clearly shows it.
 Keep wording short and factual. Empty arrays are fine.
 Return ONLY valid JSON in exactly this shape:
 ${SHAPE}`;
+
+const SUMMARY_REQUEST = {
+  schema: SUMMARY_SCHEMA,
+  retryInstruction: `Your previous response was invalid. Return only a JSON object with all required JSON fields and the correct types.
+Write a non-blank overview, fill in the required fields for every list item, and use empty arrays when there are no items.
+Use empty strings for unknown outcomes, owners, or due dates. Use only the supplied information.`,
+};
 
 // `meta` describes what is being summarized:
 //   one day:   { channelName, date }
@@ -236,14 +242,8 @@ Merge them into ONE summary of the whole ${scope}:
 // Step 6: validating the model's answer
 // =============================================================================
 //
-// Never trust model output. Even with format: "json" it can return missing
-// fields, wrong types, empty entries, or far too many items. normalizeSummary()
-// guarantees the rest of the bot always gets the exact shape documented at the
-// top of this file, no matter what the model sent.
-
-const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : ""); // text, trimmed and length-capped; anything else -> ""
-const list = (v) => (Array.isArray(v) ? v : []); // arrays pass through; anything else -> []
-const isObj = (v) => v && typeof v === "object"; // filters out null, numbers, strings
+// Validate the whole response before trimming text and enforcing display limits.
+const clip = (value, max) => value.trim().slice(0, max);
 
 function normalizeSummary(raw) {
   // Accept either the raw JSON text from the model or an already-parsed object
@@ -255,24 +255,18 @@ function normalizeSummary(raw) {
       throw new SummaryError("The model returned an unreadable summary.", "bad_output");
     }
   }
-  if (!isObj(r)) throw new SummaryError("The model returned an unreadable summary.", "bad_output");
+  validateSummaryShape(r);
 
-  // For each list: keep only well-formed entries, clean their text, then cap
-  // the count so one bad answer can't produce a wall of text.
   return {
-    overview: str(r.overview, 1200),
-    topics: list(r.topics)
-      .filter(isObj)
-      .map((t) => ({ topic: str(t.topic, 100), summary: str(t.summary, 600), outcome: str(t.outcome, 300) }))
-      .filter((t) => t.topic && t.summary) // a topic needs a name and a summary
-      .slice(0, 8),
-    decisions: list(r.decisions).map((d) => str(d, 300)).filter(Boolean).slice(0, 10),
-    actionItems: list(r.actionItems)
-      .filter(isObj)
-      .map((a) => ({ task: str(a.task, 200), owner: str(a.owner, 60), due: str(a.due, 60) }))
-      .filter((a) => a.task) // owner and due are optional, the task is not
-      .slice(0, 10),
-    openQuestions: list(r.openQuestions).map((q) => str(q, 300)).filter(Boolean).slice(0, 8),
+    overview: clip(r.overview, 1200),
+    topics: r.topics.slice(0, 8).map((t) => ({
+      topic: clip(t.topic, 100), summary: clip(t.summary, 600), outcome: clip(t.outcome, 300),
+    })),
+    decisions: r.decisions.slice(0, 10).map((d) => clip(d, 300)),
+    actionItems: r.actionItems.slice(0, 10).map((a) => ({
+      task: clip(a.task, 200), owner: clip(a.owner, 60), due: clip(a.due, 60),
+    })),
+    openQuestions: r.openQuestions.slice(0, 8).map((q) => clip(q, 300)),
   };
 }
 
@@ -299,12 +293,12 @@ async function runSummary(parts, meta, onProgress, deadline = Date.now() + getCo
       timeLeft(deadline); // don't start a part after the deadline
       if (onProgress) await onProgress(i + 1, parts.length);
       const prompt = partPrompt(toTranscript(parts[i].messages), meta, i + 1, parts.length, parts[i].date);
-      summaries.push(await requestJson(prompt, normalizeSummary, deadline, { schema: SUMMARY_SCHEMA }));
+      summaries.push(await requestJson(prompt, normalizeSummary, deadline, SUMMARY_REQUEST));
     }
     // One part needs no merging; several parts get merged into one
     if (summaries.length === 1) return summaries[0];
     const prompt = mergePrompt(summaries, meta, parts.map((p) => p.date));
-    return requestJson(prompt, normalizeSummary, deadline, { schema: SUMMARY_SCHEMA });
+    return requestJson(prompt, normalizeSummary, deadline, SUMMARY_REQUEST);
   });
 }
 

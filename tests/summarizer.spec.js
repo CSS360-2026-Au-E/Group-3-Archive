@@ -3,10 +3,14 @@
 
 const { describe, it, beforeEach, afterEach } = require("mocha");
 const assert = require("assert");
+const { EventEmitter } = require("events");
 const axios = require("axios");
+const { Events } = require("discord.js");
 
+const { askLogs } = require("../src/ollama/ask");
 const { summarizeLog, summarizeRange, chat, SummaryError, parseLog } = require("../src/ollama/summarizer");
 const { formatSlashError } = require("../src/slashErrors");
+const { registerSlashCommands } = require("../src/slashCommands");
 
 // A valid summary, as the model would return it
 const GOOD_REPLY = JSON.stringify({
@@ -90,6 +94,7 @@ describe("Summarizer (summarizer.js)", function () {
       ["the model takes too long", () => { throw networkError("ECONNABORTED"); }, "timeout"],
       ["the model isn't pulled (HTTP 404)", () => { throw httpError(404); }, "http"],
       ["the reply is empty", () => "", "bad_output"],
+      ["the reply content isn't text", () => ({ overview: "Unexpected response envelope" }), "bad_output"],
       ["the reply isn't JSON", () => "not json", "bad_output"],
     ];
 
@@ -101,6 +106,7 @@ describe("Summarizer (summarizer.js)", function () {
           assert.strictEqual(err.kind, kind);
           return true;
         });
+        assert.strictEqual(calls.length, kind === "bad_output" ? 2 : 1);
       });
     }
 
@@ -133,11 +139,10 @@ describe("Summarizer (summarizer.js)", function () {
 
   describe("response validation", function () {
     const summary = JSON.parse(GOOD_REPLY);
-    const { decisions, ...missingDecisions } = summary;
     const malformed = [
       ["an empty object", {}],
       ["an array instead of an object", []],
-      ["a missing required list", missingDecisions],
+      ["a missing required list", { ...summary, decisions: undefined }],
       ["a blank overview", { ...summary, overview: " \t\n" }],
       ["a numeric overview", { ...summary, overview: 3 }],
       ["a non-array list", { ...summary, topics: {} }],
@@ -206,6 +211,7 @@ describe("Summarizer (summarizer.js)", function () {
       assert.match(retry[0].content, /non-blank overview/i);
       assert.match(retry[0].content, /empty arrays/i);
       assert.deepStrictEqual(retry[1], first[1]);
+      assert.deepStrictEqual(calls[1].body.format, calls[0].body.format);
       assert.doesNotMatch(JSON.stringify(retry), /Rejected response text/);
     });
 
@@ -234,6 +240,36 @@ describe("Summarizer (summarizer.js)", function () {
       assert.ok(mergePrompt[1].content.includes(`Part 2 (${nextDate}):\n${GOOD_REPLY}`));
       assert.match(retryPrompt[0].content, /previous response was invalid/i);
       assert.deepStrictEqual(retryPrompt[1], mergePrompt[1]);
+      assert.deepStrictEqual(calls[3].body.format, calls[2].body.format);
+    });
+
+    it("edits the deferred slash command reply with a safe error after an invalid retry", async function () {
+      fakeOllama(() => '{"overview":"Private response text"}');
+      const channel = { id: "channel", name: "general", permissionsFor: () => ({ has: () => true }) };
+      const client = new EventEmitter();
+      registerSlashCommands(client, {
+        getLog: async () => ({ channelName: channel.name, date: META.date, count: 2, text: LOG }),
+      });
+      const [handler] = client.listeners(Events.InteractionCreate);
+      const replies = [];
+
+      await handler({
+        commandName: "summary",
+        isChatInputCommand: () => true,
+        inGuild: () => true,
+        guild: { name: "Archive" },
+        guildId: "guild",
+        channel,
+        options: { getChannel: () => null, getString: (name) => (name === "date" ? META.date : null) },
+        deferReply: async (reply) => replies.push(reply),
+        editReply: async (reply) => replies.push(reply),
+        deferred: true,
+      });
+
+      assert.strictEqual(calls.length, 2);
+      assert.deepStrictEqual(replies[0], { ephemeral: true });
+      assert.match(replies.at(-1), /unreadable result/);
+      assert.doesNotMatch(replies.at(-1), /Private response text|summary\.topics/);
     });
   });
 
@@ -267,6 +303,40 @@ describe("Summarizer (summarizer.js)", function () {
       fakeOllama(() => GOOD_REPLY);
       await summarizeLog(LOG, { channelName: "general", date: "2026-11-28", deadline: Date.now() + 5000 });
       assert.ok(calls[0].options.timeout <= 5000);
+    });
+
+    it("uses the remaining time for a corrective retry", async function () {
+      const realNow = Date.now;
+      let now = realNow();
+      Date.now = () => now;
+      fakeOllama(() => {
+        now += 2000;
+        return calls.length === 1 ? "{}" : GOOD_REPLY;
+      });
+
+      try {
+        await summarizeLog(LOG, { ...META, deadline: now + 5000 });
+        assert.deepStrictEqual(calls.map(({ options }) => options.timeout), [5000, 3000]);
+      } finally {
+        Date.now = realNow;
+      }
+    });
+
+    it("doesn't retry an invalid reply when the deadline's safety margin is reached", async function () {
+      const realNow = Date.now;
+      let now = realNow();
+      Date.now = () => now;
+      fakeOllama(() => {
+        now += 4000;
+        return "{}";
+      });
+
+      try {
+        await assert.rejects(summarizeLog(LOG, { ...META, deadline: now + 5000 }), { kind: "timeout" });
+        assert.strictEqual(calls.length, 1);
+      } finally {
+        Date.now = realNow;
+      }
     });
   });
 
@@ -304,6 +374,33 @@ describe("Summarizer (summarizer.js)", function () {
       await assert.rejects(summarizeLog(LOG, { channelName: "general", date: "2026-11-28" }), { kind: "unavailable" });
       fakeOllama(() => GOOD_REPLY);
       assert.ok(await summarizeLog(LOG, { channelName: "general", date: "2026-11-28" }));
+    });
+
+    it("holds the shared slot during a corrective retry and releases it when the retry fails", async function () {
+      let startRetry;
+      const retryStarted = new Promise((resolve) => { startRetry = resolve; });
+      let finishRetry;
+      const retry = new Promise((resolve) => { finishRetry = resolve; });
+      fakeOllama(() => {
+        if (calls.length === 1) return "{}";
+        startRetry();
+        return retry;
+      });
+      const failure = assert.rejects(summarizeLog(LOG, META), { kind: "bad_output" });
+      const days = [{ date: META.date, text: LOG }];
+      const where = { guildName: "Archive", channelName: "general" };
+
+      try {
+        await Promise.race([retryStarted, failure]);
+        await assert.rejects(askLogs("What did we discuss?", days, where), { kind: "busy" });
+        assert.strictEqual(calls.length, 2);
+      } finally {
+        finishRetry("{}");
+        await failure;
+      }
+
+      fakeOllama(() => '{"status":"not_found"}');
+      assert.deepStrictEqual(await askLogs("What did we discuss?", days, where), { status: "not_found" });
     });
   });
 

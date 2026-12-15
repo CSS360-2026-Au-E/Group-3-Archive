@@ -82,7 +82,8 @@ async function chat(messages, { json = false, schema, temperature = 0.2, timeout
   }
 
   // Ollama's reply looks like: { message: { role: "assistant", content: "..." }, ... }
-  const content = res.data?.message?.content?.trim();
+  const rawContent = res.data?.message?.content;
+  const content = typeof rawContent === "string" ? rawContent.trim() : "";
   if (!content) throw new SummaryError("The model returned an empty response.", "bad_output");
   return content;
 }
@@ -118,14 +119,21 @@ function timeLeft(deadline) {
   return left;
 }
 
-async function requestJson(messages, validate, deadline = Infinity, { schema } = {}) {
+async function requestJson(messages, validate, deadline = Infinity, { schema, retryInstruction } = {}) {
+  let requestMessages = messages;
   for (let attempt = 1; ; attempt++) {
     try {
       const timeoutMs = Math.min(getConfig().ollama.callTimeoutMs, timeLeft(deadline));
-      return validate(await chat(messages, { json: true, schema, timeoutMs }));
+      return validate(await chat(requestMessages, { json: true, schema, timeoutMs }));
     } catch (err) {
       const retryable = err instanceof SummaryError && err.kind === "bad_output";
       if (attempt >= 2 || !retryable) throw err;
+
+      if (retryInstruction) {
+        requestMessages = messages.map((message) =>
+          message.role === "system" ? { ...message, content: `${message.content}\n\n${retryInstruction}` } : message
+        );
+      }
     }
   }
 }
