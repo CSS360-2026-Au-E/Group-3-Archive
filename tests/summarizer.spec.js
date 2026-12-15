@@ -5,7 +5,8 @@ const { describe, it, beforeEach, afterEach } = require("mocha");
 const assert = require("assert");
 const axios = require("axios");
 
-const { summarizeLog, chat, SummaryError, parseLog } = require("../src/ollama/summarizer");
+const { summarizeLog, summarizeRange, chat, SummaryError, parseLog } = require("../src/ollama/summarizer");
+const { formatSlashError } = require("../src/slashErrors");
 
 // A valid summary, as the model would return it
 const GOOD_REPLY = JSON.stringify({
@@ -18,6 +19,7 @@ const GOOD_REPLY = JSON.stringify({
 
 const line = (time, text, where = "Archive #general") => `[2026-11-28 ${time}] [${where}] ${text}`;
 const LOG = [line("10:00:00", "noah: let's plan the demo"), line("10:01:00", "es2: sounds good")].join("\n");
+const META = { channelName: "general", date: "2026-11-28" };
 
 // Error objects shaped like the ones axios throws
 const networkError = (code) => Object.assign(new Error(code), { code });
@@ -108,6 +110,112 @@ describe("Summarizer (summarizer.js)", function () {
       const summary = await summarizeLog(LOG, { channelName: "general", date: "2026-11-28" });
       assert.strictEqual(summary.overview, "The team planned the demo.");
       assert.strictEqual(calls.length, 2);
+    });
+  });
+
+  describe("response validation", function () {
+    const summary = JSON.parse(GOOD_REPLY);
+    const { decisions, ...missingDecisions } = summary;
+    const malformed = [
+      ["an empty object", {}],
+      ["an array instead of an object", []],
+      ["a missing required list", missingDecisions],
+      ["a blank overview", { ...summary, overview: " \t\n" }],
+      ["a numeric overview", { ...summary, overview: 3 }],
+      ["a non-array list", { ...summary, topics: {} }],
+      ["a malformed topic after a valid topic", { ...summary, topics: [...summary.topics, null] }],
+      ["a topic missing its outcome", { ...summary, topics: [{ topic: "Demo", summary: "Plans" }] }],
+      ["a topic with a blank description", { ...summary, topics: [{ topic: "Demo", summary: " ", outcome: "" }] }],
+      ["an action item with a numeric owner", { ...summary, actionItems: [{ task: "Plan", owner: 7, due: "" }] }],
+      ["an action item missing its deadline", { ...summary, actionItems: [{ task: "Plan", owner: "" }] }],
+      ["an action item with a blank task", { ...summary, actionItems: [{ task: " ", owner: "", due: "" }] }],
+      ["a non-string decision", { ...summary, decisions: ["Hold a demo", false] }],
+      ["a blank question", { ...summary, openQuestions: ["\t"] }],
+    ];
+
+    for (const [name, reply] of malformed) {
+      it(`returns a user-facing error after two attempts with ${name}`, async function () {
+        fakeOllama(() => JSON.stringify(reply));
+
+        await assert.rejects(summarizeLog(LOG, META), (err) => {
+          assert.strictEqual(err.kind, "bad_output");
+          assert.match(formatSlashError(err), /unreadable result/);
+          return true;
+        });
+        assert.strictEqual(calls.length, 2);
+      });
+    }
+
+    it("accepts empty lists and trims the overview in one attempt", async function () {
+      fakeOllama(() => JSON.stringify({ ...summary, overview: " A short chat. ", topics: [] }));
+
+      assert.deepStrictEqual(await summarizeLog(LOG, META), {
+        overview: "A short chat.",
+        topics: [],
+        decisions: [],
+        actionItems: [],
+        openQuestions: [],
+        messageCount: 2,
+        parts: 1,
+        days: 1,
+        truncated: false,
+      });
+      assert.strictEqual(calls.length, 1);
+    });
+
+    it("keeps empty outcome, owner and due strings", async function () {
+      const task = { task: "Book the room", owner: "", due: "" };
+      fakeOllama(() => JSON.stringify({ ...summary, actionItems: [task] }));
+
+      const result = await summarizeLog(LOG, META);
+      assert.deepStrictEqual(result.topics, summary.topics);
+      assert.deepStrictEqual(result.actionItems, [task]);
+      assert.strictEqual(calls.length, 1);
+    });
+
+    it("adds corrective instructions without copying the rejected response or changing the transcript", async function () {
+      const invalid = JSON.stringify({ overview: "Rejected response text" });
+      fakeOllama(() => (calls.length === 1 ? invalid : GOOD_REPLY));
+
+      assert.strictEqual((await summarizeLog(LOG, META)).overview, summary.overview);
+      assert.strictEqual(calls.length, 2);
+      const [first, retry] = calls.map(({ body }) => body.messages);
+      assert.strictEqual(retry.length, first.length);
+      assert.ok(retry[0].content.startsWith(first[0].content));
+      assert.doesNotMatch(first[0].content, /previous response was invalid/i);
+      assert.match(retry[0].content, /previous response was invalid/i);
+      assert.match(retry[0].content, /required JSON fields/i);
+      assert.match(retry[0].content, /non-blank overview/i);
+      assert.match(retry[0].content, /empty arrays/i);
+      assert.deepStrictEqual(retry[1], first[1]);
+      assert.doesNotMatch(JSON.stringify(retry), /Rejected response text/);
+    });
+
+    it("retries the merge using the same valid part summaries", async function () {
+      const nextDate = "2026-11-29";
+      const merged = { ...summary, overview: "The team planned and booked the demo." };
+      fakeOllama(() => {
+        if (calls.length < 3) return GOOD_REPLY;
+        return calls.length === 3 ? "{}" : JSON.stringify(merged);
+      });
+
+      const result = await summarizeRange([{
+        date: META.date,
+        text: LOG,
+      }, {
+        date: nextDate,
+        text: `[${nextDate} 11:00:00] [Archive #general] ana: Room booked`,
+      }], { channelName: META.channelName, from: META.date, to: nextDate });
+
+      assert.deepStrictEqual(result, {
+        ...merged, parts: 2, days: 2, messageCount: 3, truncated: false, from: META.date, to: nextDate,
+      });
+      assert.strictEqual(calls.length, 4);
+      const [mergePrompt, retryPrompt] = calls.slice(2).map(({ body }) => body.messages);
+      assert.ok(mergePrompt[1].content.includes(`Part 1 (${META.date}):\n${GOOD_REPLY}`));
+      assert.ok(mergePrompt[1].content.includes(`Part 2 (${nextDate}):\n${GOOD_REPLY}`));
+      assert.match(retryPrompt[0].content, /previous response was invalid/i);
+      assert.deepStrictEqual(retryPrompt[1], mergePrompt[1]);
     });
   });
 

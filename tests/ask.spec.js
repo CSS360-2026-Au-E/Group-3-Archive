@@ -88,4 +88,19 @@ describe("Ask Ollama", function () {
     await assert.rejects(askLogs("When is the demo?", days, where), { kind: "bad_output" });
     assert.strictEqual(calls.length, 2);
   });
+
+  it("retries in JSON mode with the original prompt and still accepts legacy source IDs", async function () {
+    axios.post = async (_url, body) => {
+      calls.push(body);
+      const content = calls.length === 1 ? "not JSON" : '{"status":"Answered","sources":["1"],"answer":"Friday."}';
+      return { data: { message: { content } } };
+    };
+
+    const result = await askLogs("When is the demo?", days, where);
+
+    assert.strictEqual(result.answer, "Friday.");
+    assert.deepStrictEqual(result.sources.map((source) => source.id), [1]);
+    assert.deepStrictEqual(calls.map(({ format }) => format), ["json", "json"]);
+    assert.deepStrictEqual(calls[1].messages, calls[0].messages);
+  });
 });
