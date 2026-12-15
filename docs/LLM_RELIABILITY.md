@@ -119,5 +119,3 @@ The screenshots from the December 15, 2026 Discord test show the following resul
 | Single-day `/summary` | The private reply summarized two test messages, preserving the Friday 3 PM decision and the action to book Room 204 by Thursday. |
 | Date-range `/summary` | The reply covered December 10–15 and reported 18 messages across two days and two parts. |
 | `/ask` compatibility | A private answer showed two timestamped source references. Other queries returned the message that no answer was found in the log. |
-
-Corrective retries and the private error after a second invalid response were verified in automated tests using simulated Ollama replies.
