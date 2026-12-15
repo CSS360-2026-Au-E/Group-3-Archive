@@ -22,11 +22,22 @@ As a Discord server member, I want Archive Bot to produce structured summaries o
 
 The regression tests cover missing and blank fields, malformed nested items, valid empty arrays, retries for both log parts and the merge, and the private error reply after a second invalid result. Tests also check that the retry gets only the time left before the original deadline, stops when the deadline's safety margin is reached, and keeps the shared Ollama slot until it finishes. The `/ask` test verifies that the original prompt, JSON mode, and legacy citation format still work on retry.
 
-### Before-and-after regression screenshots
+### Before-and-after regression findings
 
-The same five tests produced **1 passing and 4 failing** on the original implementation at `0226231`, then **5 passing** with the fix. Both versions detected invalid JSON syntax. The original implementation accepted structurally invalid JSON such as `{}` and failed to recover from an invalid part or merge response.
+The same five tests ran against both versions using the same simulated Ollama replies. Both versions caught invalid JSON syntax. The four regressions involved JSON the bot could parse but could not use as a summary.
 
-From the repository root with dependencies installed, run the tests against the old code in a temporary directory. Take the first screenshot with `4 failing` and `Missing expected rejection` visible.
+**Before · `0226231` · 1 passing, 4 failing.** The bot accepted an empty object and a malformed topic, skipped the corrective retry for an incomplete part, and returned an empty merge.
+
+![Mocha output showing four failures, including Missing expected rejection for an empty object and a malformed topic](images/task-7-regression-before.png)
+
+**After · `46bf55e` · 5 passing.** The bot rejected unusable replies after two attempts and recovered when a corrective retry returned a valid part summary or merge.
+
+![Mocha output showing all five cases passing, including corrective retry for a part and for the merge](images/task-7-regression-after.png)
+
+<details>
+<summary>Reproduce the comparison</summary>
+
+From the repository root with dependencies installed, run the same tests against the old code in a temporary directory.
 
 ```sh
 proof_dir=$(mktemp -d /tmp/archivebot-task7.XXXXXX)
@@ -38,12 +49,14 @@ printf '\nBefore the fix (0226231)\n'
 (cd "$proof_dir" && npm test -- --grep "$cases")
 ```
 
-In the same terminal, run the same cases on the feature branch. Take the second screenshot with the test names and `5 passing` visible.
+In the same terminal, run the cases on the feature branch.
 
 ```sh
 printf '\nAfter the fix (%s)\n' "$(git rev-parse --short HEAD)"
 npm test -- --grep "$cases"
 ```
+
+</details>
 
 ## Local Ollama smoke test
 
