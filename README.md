@@ -158,6 +158,10 @@ with `/log` for that channel and date. Then ask about an absent decision and
 try an unrelated request such as “Write me a poem.” Verify both receive a
 private reply explaining the result.
 
+### Summarizing a log
+
+`/summary` uses structured output from a local Ollama server that supports JSON Schema. If a summary reply is incomplete or malformed, the bot retries once with corrective instructions. See the behavior and test results in the [Task #7 verification report](docs/LLM_RELIABILITY.md).
+
 ## Development and tests
 
 ```sh
