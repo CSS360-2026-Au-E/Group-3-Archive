@@ -77,10 +77,11 @@ const UNREACHABLE = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ECONN
 // Send one request to Ollama's /api/chat endpoint and return the reply text.
 //   messages    - the conversation: [{ role: "system" | "user", content: "..." }]
 //   json        - true asks Ollama to force the reply to be valid JSON
+//   schema      - optional JSON Schema for structured output, takes precedence over json
 //   temperature - lower = more consistent/factual, higher = more creative.
 //                 0.2 keeps summaries close to what was actually said.
 //   timeoutMs   - longest wait for this call (defaults to the per-call limit)
-async function chat(messages, { json = false, temperature = 0.2, timeoutMs } = {}) {
+async function chat(messages, { json = false, schema, temperature = 0.2, timeoutMs } = {}) {
   const { ollama } = getConfig();
   if (!ollama.model) {
     throw new SummaryError("The summary service is not set up.", "config", "OLLAMA_MODEL is not set in .env.");
@@ -93,7 +94,7 @@ async function chat(messages, { json = false, temperature = 0.2, timeoutMs } = {
       {
         model: ollama.model,
         stream: false, // wait for the whole answer instead of receiving it word by word
-        ...(json ? { format: "json" } : {}), // only add "format" when JSON is wanted
+        ...(schema || json ? { format: schema ?? "json" } : {}),
         messages,
         options: { temperature, num_ctx: ollama.numCtx },
       },
@@ -116,7 +117,8 @@ async function chat(messages, { json = false, temperature = 0.2, timeoutMs } = {
   }
 
   // Ollama's reply looks like: { message: { role: "assistant", content: "..." }, ... }
-  const content = res.data?.message?.content?.trim();
+  const rawContent = res.data?.message?.content;
+  const content = typeof rawContent === "string" ? rawContent.trim() : "";
   if (!content) throw new SummaryError("The model returned an empty response.", "bad_output");
   return content;
 }
@@ -152,14 +154,21 @@ function timeLeft(deadline) {
   return left;
 }
 
-async function requestJson(messages, validate, deadline = Infinity) {
+async function requestJson(messages, validate, deadline = Infinity, { schema, retryInstruction } = {}) {
+  let requestMessages = messages;
   for (let attempt = 1; ; attempt++) {
     try {
       const timeoutMs = Math.min(getConfig().ollama.callTimeoutMs, timeLeft(deadline));
-      return validate(await chat(messages, { json: true, timeoutMs }));
+      return validate(await chat(requestMessages, { json: true, schema, timeoutMs }));
     } catch (err) {
       const retryable = err instanceof SummaryError && err.kind === "bad_output";
       if (attempt >= 2 || !retryable) throw err;
+
+      if (retryInstruction) {
+        requestMessages = messages.map((message) =>
+          message.role === "system" ? { ...message, content: `${message.content}\n\n${retryInstruction}` } : message
+        );
+      }
     }
   }
 }
