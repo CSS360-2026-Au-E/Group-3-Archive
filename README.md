@@ -95,9 +95,15 @@ needed to view channels, send messages, and attach files.
    npm run deploy
    ```
 
-   Run this again when command names, descriptions, or options change. Global
-   command registration can take time to appear; setting `GUILD_ID` in `.env`
-   is useful for testing in one server.
+   Run this again when command names, descriptions, or options change. A global
+   deploy checks the bot's servers and automatically removes matching server
+   copies after Discord accepts the new definitions. The menu may take a moment
+   to refresh. Leave `GUILD_ID` unset for the normal global deploy.
+
+   For server-only testing, set `GUILD_ID` on a test bot that has no overlapping
+   global commands. A deployment that would create duplicates stops before
+   publishing. Global deployment also stops if removing a server copy would
+   delete custom command permissions.
 
 5. Build and start the bot:
 
