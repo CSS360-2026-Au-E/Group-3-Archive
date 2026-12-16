@@ -41,17 +41,22 @@ const COMMAND_MODULES = [
   require("./commands/ask"),
   require("./commands/find"),
   require("./commands/help"),
+  require("./commands/health"),
 ];
 
 // Definitions, for deploy-commands.js and /help
 const commands = COMMAND_MODULES.map((command) => command.data);
 
-// Command name -> handler
-const handlers = Object.fromEntries(COMMAND_MODULES.map((command) => [command.data.name, command.execute]));
-
 // Command name -> autocomplete handler, for commands that have one
 const autocompleters = Object.fromEntries(
-  COMMAND_MODULES.filter((command) => command.autocomplete).map((command) => [command.data.name, command.autocomplete])
+  COMMAND_MODULES.filter((command) => command.autocomplete).map((command) => [
+    command.data.toJSON().name,
+    command.autocomplete,
+  ])
+);
+
+const handlers = Object.fromEntries(
+  COMMAND_MODULES.map((command) => [command.data.toJSON().name, command.execute])
 );
 
 function buildHelpEmbed() {
