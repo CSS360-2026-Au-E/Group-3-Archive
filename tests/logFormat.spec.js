@@ -168,3 +168,29 @@ describe("Log format (logFormat.js)", function () {
     });
   });
 });
+
+describe("log author names after the discord.js update", function () {
+  const { formatMessage, mergeLogEntries } = require("../src/logsys/logFormat");
+  const fakeMessage = (author) => ({
+    createdAt: new Date("2026-12-17T00:14:00Z"),
+    author,
+    guild: { name: "CSS360 Team Archive" },
+    channel: { name: "test1" },
+    content: "should we order pizza or tacos?",
+    attachments: new Map(),
+    embeds: [],
+    stickers: new Map(),
+  });
+
+  it("keeps the #0 in names, the same as logs written by discord.js 14.5", function () {
+    // discord.js 14.28 returns "no1ahbeng" as user.tag; 14.5 returned "no1ahbeng#0"
+    const entry = formatMessage(fakeMessage({ username: "no1ahbeng", discriminator: "0", tag: "no1ahbeng", bot: false }));
+    assert.match(entry, /\] no1ahbeng#0: should we order pizza/);
+  });
+
+  it("doesn't log a message twice when an older log already has it", function () {
+    const old = "[2026-12-17 00:14:00 UTC] [CSS360 Team Archive #test1] no1ahbeng#0: should we order pizza or tacos?\n";
+    const entry = formatMessage(fakeMessage({ username: "no1ahbeng", discriminator: "0", tag: "no1ahbeng", bot: false }));
+    assert.strictEqual(mergeLogEntries(old, [entry]).added, 0);
+  });
+});
