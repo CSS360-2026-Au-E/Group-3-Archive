@@ -95,9 +95,9 @@ needed to view channels, send messages, and attach files.
    npm run deploy
    ```
 
-   Run this again when command names, descriptions, or options change. Global
-   command registration can take time to appear; setting `GUILD_ID` in `.env`
-   is useful for testing in one server.
+   Run this again when slash-command definitions change. Leave `GUILD_ID` unset for a global deploy, 
+   which automatically removes matching server copies. For server-only testing, set `GUILD_ID` on a bot 
+   without overlapping global commands.
 
 5. Build and start the bot:
 
