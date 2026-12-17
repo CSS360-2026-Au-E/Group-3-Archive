@@ -16,25 +16,43 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionFlagsBits } = re
 
 const SHARE_PREFIX = "share:";
 
-// The row with the "Post to channel" button
-function shareButtonRow(channelId) {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`${SHARE_PREFIX}${channelId}`)
-      .setLabel("Post to channel")
-      .setStyle(ButtonStyle.Secondary)
-  );
+// The "Post to channel" button
+function shareButton(channelId) {
+  return new ButtonBuilder()
+    .setCustomId(`${SHARE_PREFIX}${channelId}`)
+    .setLabel("Post to channel")
+    .setStyle(ButtonStyle.Secondary);
 }
 
-// The same row after posting: disabled, so a result can't be posted twice
+// The same button after posting: disabled, so a result can't be posted twice
+function postedButton() {
+  return new ButtonBuilder()
+    .setCustomId(`${SHARE_PREFIX}posted`)
+    .setLabel("Posted")
+    .setStyle(ButtonStyle.Success)
+    .setDisabled(true);
+}
+
+// A row with just the "Post to channel" button
+function shareButtonRow(channelId) {
+  return new ActionRowBuilder().addComponents(shareButton(channelId));
+}
+
+// A row with just the disabled "Posted" button
 function postedButtonRow() {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`${SHARE_PREFIX}posted`)
-      .setLabel("Posted")
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(true)
-  );
+  return new ActionRowBuilder().addComponents(postedButton());
+}
+
+// The message's rows of buttons, with the share button swapped for `replacement`.
+// Other buttons (like /find's page buttons) stay as they are.
+function swapShareButton(rows, replacement) {
+  return rows.map((row) => {
+    const data = row.toJSON?.() ?? row;
+    return {
+      ...data,
+      components: data.components.map((c) => (c.custom_id?.startsWith(SHARE_PREFIX) ? replacement.toJSON() : c)),
+    };
+  });
 }
 
 function isShareButton(interaction) {
@@ -80,7 +98,8 @@ async function handleShareButton(interaction) {
   if (!embeds.length) return interaction.reply({ content: "There's nothing to post.", ephemeral: true });
 
   // Disable the button right away, so a second click can't post it again
-  await interaction.update({ components: [postedButtonRow()] });
+  const rows = interaction.message?.components ?? [];
+  await interaction.update({ components: rows.length ? swapShareButton(rows, postedButton()) : [postedButtonRow()] });
 
   try {
     // Copy the embed from the private reply: no new AI call, and it matches what the user saw
@@ -92,9 +111,18 @@ async function handleShareButton(interaction) {
   } catch (err) {
     console.warn(`[share] Posting to #${channel.name} failed: ${err.message}`);
     // Put the button back so they can try again
-    await interaction.editReply({ components: [shareButtonRow(channelId)] }).catch(() => {});
+    const restored = rows.length ? swapShareButton(rows, shareButton(channelId)) : [shareButtonRow(channelId)];
+    await interaction.editReply({ components: restored }).catch(() => {});
     return interaction.followUp({ content: "The result couldn't be posted. Please try again.", ephemeral: true });
   }
 }
 
-module.exports = { shareButtonRow, postedButtonRow, isShareButton, shareProblem, handleShareButton, SHARE_PREFIX };
+module.exports = {
+  shareButton,
+  shareButtonRow,
+  postedButtonRow,
+  isShareButton,
+  shareProblem,
+  handleShareButton,
+  SHARE_PREFIX,
+};

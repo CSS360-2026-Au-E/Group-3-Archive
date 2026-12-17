@@ -160,6 +160,15 @@ with `/log` for that channel and date. Then ask about an absent decision and
 try an unrelated request such as “Write me a poem.” Verify both receive a
 private reply explaining the result.
 
+### Finding a topic
+
+`/find topic:pizza` lists every date the word or phrase came up, newest first,
+with the number of matching messages per channel and one sample message. Up to
+15 dates fit on a page. When there are more, use **◀ Newer** and **Older ▶**
+under the result to move between pages. Page buttons work for 15 minutes after
+the search (and stop if the bot restarts); after that, run `/find` again. Each
+page shows only channels you can still see.
+
 ### Sharing a result
 
 Command replies are private. Under a `/summary` result, and under a `/find`
