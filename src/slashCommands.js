@@ -27,11 +27,17 @@ const {
   escapeMarkdown,
 } = require("discord.js");
 const { LogInputError } = require("./logsys/logStore");
+const { formatLogForDisplay } = require("./logsys/displayFormat");
 const { MAX_RANGE_DAYS } = require("./logsys/logUtils");
 const { askLogs, MAX_QUESTION_LENGTH } = require("./ollama/ask");
 const { summarizeLog, summarizeRange } = require("./ollama/summarizer");
 const { summaryToEmbed, findResultsEmbed } = require("./embeds");
 const { formatSlashError, sendCommandError, logCommandError } = require("./slashErrors");
+const {
+  getTimezone,
+  setTimezone,
+  isValidTimezone,
+} = require("./timezoneStore");
 
 const CHAT_LIMIT = 1800; // print in chat below this many characters, attach above
 const UPLOAD_LIMIT = 10 * 1024 * 1024; // Discord's default upload limit (10 MB)
@@ -134,6 +140,11 @@ const findCommand = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages) // same as /log: sample lines reveal log content
   .setDMPermission(false);
 
+  const timezoneCommand = new SlashCommandBuilder()
+  .setName("timezone")
+  .setDescription("Choose or view your preferred timezone")
+  .setDMPermission(false);
+
 // ---------- Handlers (call logStore, then reply) ----------
 
 // Picked channel, or the one the command was used in; null if the user can't see it
@@ -141,6 +152,42 @@ function pickChannel(interaction) {
   const channel = interaction.options.getChannel("channel") ?? interaction.channel;
   const canSee = channel?.permissionsFor?.(interaction.member)?.has(PermissionFlagsBits.ViewChannel);
   return canSee ? channel : null;
+}
+
+async function handleTimezone(interaction) {
+  const { ActionRowBuilder, SelectMenuBuilder } = require("discord.js");
+
+  const timezoneOptions = [
+    { label: "Pacific Time (Los Angeles)", value: "America/Los_Angeles" },
+    { label: "Mountain Time (Denver)", value: "America/Denver" },
+    { label: "Central Time (Chicago)", value: "America/Chicago" },
+    { label: "Eastern Time (New York)", value: "America/New_York" },
+    { label: "Alaska Time", value: "America/Anchorage" },
+    { label: "Hawaii Time", value: "Pacific/Honolulu" },
+    { label: "London (United Kingdom)", value: "Europe/London" },
+    { label: "Central European Time", value: "Europe/Paris" },
+    { label: "India Standard Time", value: "Asia/Kolkata" },
+    { label: "Japan Standard Time", value: "Asia/Tokyo" },
+    { label: "Australian Eastern Time", value: "Australia/Sydney" },
+    { label: "UTC", value: "UTC" },
+  ];
+
+  const menu = new SelectMenuBuilder()
+    .setCustomId(`timezone_select_${interaction.user.id}`)
+    .setPlaceholder("Choose your timezone")
+    .addOptions(
+      timezoneOptions.map((option) => ({
+        ...option,
+        default: option.value === getTimezone(interaction.user.id),
+      }))
+    );
+
+  const row = new ActionRowBuilder().addComponents(menu);
+
+  return interaction.editReply({
+    content: `Your current timezone is **${getTimezone(interaction.user.id)}**. Choose a new timezone below:`,
+    components: [row],
+  });
 }
 
 // Read the logs a /log, /summary or /ask command asked for: one day, or a range when
@@ -199,16 +246,21 @@ async function handleLog(interaction, store) {
 
   // e.g. "Log for #general from 2026-11-01 to 2026-11-07 (42 message(s) across 3 day(s)):"
   const days = logs.range ? ` across ${logs.range.days.length} day(s)` : "";
-  const header = `Log for #${logs.channelName} ${logs.when} (${logs.count} message(s)${days}):`;
+  const timezone = getTimezone(interaction.user.id);
+  const header = `Log for #${logs.channelName} ${logs.when} (${logs.count} message(s)${days}) — displayed in ${timezone}:`;
+  const formattedText = formatLogForDisplay(logs.text, timezone, {
+    guildName: interaction.guild.name,
+    channelName: logs.channelName,
+  });
 
-  // Short: print in a code block (break up any ``` so the block doesn't close early)
-  if (logs.text.length <= CHAT_LIMIT) {
-    const safeText = logs.text.replace(/```/g, "`\u200b``");
-    return interaction.editReply(`${header}\n\`\`\`\n${safeText}\n\`\`\``);
-  }
+  // Short: display formatted messages directly in Discord.
+  if (header.length + formattedText.length <= 1900) {
+    return interaction.editReply(`${header}\n\n${formattedText}`);
+}
 
   // Long: send as a .txt attachment
-  const buffer = Buffer.from(logs.text, "utf8");
+  const plainText = formattedText.replace(/\*\*/g, "");
+  const buffer = Buffer.from(plainText, "utf8");
   if (buffer.length > UPLOAD_LIMIT) {
     return interaction.editReply(`That log is too large to upload (${(buffer.length / 1048576).toFixed(1)} MB).`);
   }
@@ -387,10 +439,37 @@ const handlers = {
   summary: handleSummary,
   ask: handleAsk,
   find: handleFind,
+  timezone: handleTimezone,
 };
 
 function registerSlashCommands(client, store) {
   client.on(Events.InteractionCreate, async (interaction) => {
+    if (interaction.isStringSelectMenu?.()) {
+      if (!interaction.customId.startsWith("timezone_select_")) return;
+
+      if (interaction.user.id !== interaction.customId.replace("timezone_select_", "")) {
+        return interaction.reply({
+          content: "This timezone menu belongs to another user.",
+          ephemeral: true,
+        });
+      }
+
+      const timezone = interaction.values[0];
+
+      if (!isValidTimezone(timezone)) {
+        return interaction.reply({
+          content: "Invalid timezone selection.",
+          ephemeral: true,
+        });
+      }
+
+      setTimezone(interaction.user.id, timezone);
+
+      return interaction.update({
+        content: `Your timezone has been set to **${timezone}**.`,
+        components: [],
+      });
+    }
     if (!interaction.isChatInputCommand()) return;
     console.info(`[slash] Received /${interaction.commandName}`);
     if (!interaction.inGuild()) {
@@ -418,7 +497,14 @@ function registerSlashCommands(client, store) {
 
 // Definitions are exported for deploy-commands.js
 module.exports = {
-  commands: [logCommand, clearLogCommand, summaryCommand, askCommand, findCommand],
+  commands: [
+  logCommand,
+  clearLogCommand,
+  summaryCommand,
+  askCommand,
+  findCommand,
+  timezoneCommand,
+],
   registerSlashCommands,
   formatSlashError,
 };
