@@ -1,4 +1,10 @@
-import { ChannelType, PermissionFlagsBits, userMention } from "discord.js";
+// Welcomes new members and tells them their messages are logged.
+//
+// Usage (in bot.js):
+//   import registerWelcome from "./events/memberAdd.js";
+//   registerWelcome(client);
+
+import { Events, ChannelType, PermissionFlagsBits, userMention } from "discord.js";
 import { getConfig } from "../config.js";
 
 // Optional: a preferred welcome channel name (CHANNEL_NAME in .env). If it's
@@ -40,23 +46,22 @@ const getWelcomeMessage = (userId) => ({
   allowedMentions: { users: [userId] }, // ping only the new member, nobody else
 });
 
-const event = {
-  name: "guildMemberAdd", // discord.js event name for a member joining
-  async execute(member) {
-    if (member.user.bot) return; // don't greet other bots
+async function greet(member) {
+  if (member.user.bot) return; // don't greet other bots
 
-    const channel = findWelcomeChannel(member.guild);
-    if (!channel) {
-      console.warn(`No channel to greet ${member.user.tag} in ${member.guild.name}`);
-      return;
-    }
+  const channel = findWelcomeChannel(member.guild);
+  if (!channel) {
+    console.warn(`No channel to greet ${member.user.tag} in ${member.guild.name}`);
+    return;
+  }
 
-    try {
-      await channel.send(getWelcomeMessage(member.id));
-    } catch (err) {
-      console.error(`Welcome message failed in ${member.guild.name} #${channel.name}:`, err.message);
-    }
-  },
-};
+  try {
+    await channel.send(getWelcomeMessage(member.id));
+  } catch (err) {
+    console.error(`Welcome message failed in ${member.guild.name} #${channel.name}:`, err.message);
+  }
+}
 
-export default event;
+export default function registerWelcome(client) {
+  client.on(Events.GuildMemberAdd, greet);
+}

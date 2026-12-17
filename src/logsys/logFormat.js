@@ -25,13 +25,21 @@ function locationOf(message) {
   return message.guild ? `${message.guild.name} #${message.channel.name}` : "DM";
 }
 
+// "name#0" for every user, as discord.js 14.5 wrote it. Newer discord.js
+// versions drop the "#0" from user.tag, so logs written before and after the
+// update would name the same person two ways, and the recent message loader
+// would log each message a second time.
+function authorTag(user) {
+  return user.username != null && user.discriminator != null ? `${user.username}#${user.discriminator}` : user.tag;
+}
+
 /**
  * Turn a discord.js message into one log entry (ending in a newline).
  * Multi-line text and attachments, embeds and stickers go on indented lines.
  */
 function formatMessage(message) {
   const d = message.createdAt;
-  const author = `${message.author.tag}${message.author.bot ? " [BOT]" : ""}`;
+  const author = `${authorTag(message.author)}${message.author.bot ? " [BOT]" : ""}`;
 
   // Keep multi-line messages readable by indenting continuation lines
   let text = (message.content || "").replace(/\n/g, "\n    ");
@@ -166,6 +174,13 @@ function entryTime(entry) {
   return m ? `${m[1]} ${m[2]}` : "";
 }
 
+// True if the entry's time is labelled UTC. Entries written before the switch
+// to UTC have local times and no label; they can still be read.
+const UTC_ENTRY = /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\] /;
+function isUtcEntry(entry) {
+  return UTC_ENTRY.test(String(entry));
+}
+
 // A key that is the same for two copies of the same message, used to spot
 // duplicates. It's the entry's first line (timestamp, channel, author, start
 // of the text) with link query strings removed: Discord attachment links get
@@ -222,5 +237,6 @@ module.exports = {
   parseEntry,
   entryTime,
   entryKey,
+  isUtcEntry,
   mergeLogEntries,
 };

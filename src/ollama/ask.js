@@ -1,5 +1,5 @@
 const { getConfig } = require("../config");
-const { parseEntry, splitLogEntries } = require("../logsys/logFormat");
+const { parseEntry, splitLogEntries, isUtcEntry } = require("../logsys/logFormat");
 const { requestJson, SummaryError, withOllamaSlot } = require("./client");
 
 const MAX_QUESTION_LENGTH = 500;
@@ -24,7 +24,9 @@ function readChunks(days, where, budget) {
     for (const entry of splitLogEntries(day.text)) {
       const message = parseEntry(entry, where);
       if (!message || message.isBot || message.date !== day.date) continue;
-      const { author, date, time, text } = message;
+      const { author, date, text } = message;
+      // Label UTC times so they match /log. Older entries (no label) are in the host's local time.
+      const time = isUtcEntry(entry) ? `${message.time} UTC` : message.time;
       const source = { id: ++id, author, date, time, text };
       const length = encodeData(source).length + 1;
       if (chunk.length && size + length > budget) {
@@ -40,24 +42,43 @@ function readChunks(days, where, budget) {
   return chunks;
 }
 
+const MAX_ANSWER_LENGTH = 900;
+const MAX_SOURCES = 3;
+
+// The model's reply, shortened, for the console (never shown in Discord)
+function rawDetail(raw) {
+  return `model replied: ${String(raw).replace(/\s+/g, " ").slice(0, 300)}`;
+}
+
+// Small models don't always follow the JSON shape exactly, so accept the usual
+// variations: "not found" or "Not_Found" for the status, IDs as strings ("1"),
+// "source_ids" or "sources" instead of "sourceIds", and more than three IDs.
+// IDs that don't match a supplied message are dropped, and an answer must
+// still cite at least one real message.
 function validateResult(raw, messages) {
   let result;
   try {
     result = JSON.parse(raw);
   } catch {
-    throw new SummaryError("The model returned an unreadable answer.", "bad_output");
+    throw new SummaryError("The model returned an unreadable answer.", "bad_output", rawDetail(raw));
   }
-  if (result?.status === "off_topic" || result?.status === "not_found") {
-    return { status: result.status };
-  }
+
+  const status = String(result?.status ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (status === "off_topic" || status === "not_found") return { status };
+
   const answer = typeof result?.answer === "string" ? result.answer.trim() : "";
-  const ids = result?.sourceIds;
-  if (result?.status === "answered" && answer && answer.length <= 900 &&
-      Array.isArray(ids) && ids.length >= 1 && ids.length <= 3) {
-    const sources = [...new Set(ids)].map((id) => messages.find((message) => message.id === id));
-    if (sources.every(Boolean)) return { status: "answered", answer, sources };
+  let ids = result?.sourceIds ?? result?.source_ids ?? result?.sources ?? [];
+  if (!Array.isArray(ids)) ids = [ids];
+  const sources = [...new Set(ids.map((id) => Number(id?.id ?? id)))]
+    .map((id) => messages.find((message) => message.id === id))
+    .filter(Boolean)
+    .slice(0, MAX_SOURCES);
+
+  if (answer && sources.length) {
+    const shortened = answer.length > MAX_ANSWER_LENGTH ? `${answer.slice(0, MAX_ANSWER_LENGTH - 1)}…` : answer;
+    return { status: "answered", answer: shortened, sources };
   }
-  throw new SummaryError("The model returned an unreadable answer.", "bad_output");
+  throw new SummaryError("The model returned an unreadable answer.", "bad_output", rawDetail(raw));
 }
 
 function query(question, messages, deadline) {

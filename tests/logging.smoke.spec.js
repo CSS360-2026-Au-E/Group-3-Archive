@@ -28,7 +28,7 @@ describe("Logging smoke test", function () {
     registerMessageLogger(client, { logDir: tempDir });
 
     const message = {
-      createdAt: new Date(2026, 10, 13, 12, 0, 0),
+      createdAt: new Date("2026-11-13T12:00:00.000Z"),
       guild: { name: "Smoke Test Server" },
       channel: { name: "general" },
       author: { tag: "Tester#1234", bot: false },

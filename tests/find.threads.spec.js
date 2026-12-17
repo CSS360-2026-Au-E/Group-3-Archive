@@ -59,7 +59,7 @@ describe("/find reply (embeds.findResultsEmbed)", function () {
     assert.match(embed.description, /\\\*\\\*bold\\\*\\\* ollama/);
   });
 
-  it(`shows at most ${FIND_MAX_DATES} dates and says so`, function () {
+  it(`shows at most ${FIND_MAX_DATES} dates per page and says which page`, function () {
     const dates = Array.from({ length: 20 }, (_, i) => day(`2026-11-${String(i + 1).padStart(2, "0")}`));
     const embed = findResultsEmbed({ topic: "ollama", totalHits: 20, daysSearched: 20, dates }, "2 channel(s)");
     assert.strictEqual(embed.description.split("\n\n").length, FIND_MAX_DATES);

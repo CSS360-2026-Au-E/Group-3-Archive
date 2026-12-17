@@ -13,7 +13,6 @@ actions/checkout             v4                                  github-action
 actions/setup-node           v1                                  github-action
 actions/setup-node           v4                                  github-action
 archivebot                   1.0.0                               npm
-ascii-table                  0.0.9                               npm
 asynckit                     0.4.0                               npm
 axios                        0.27.2                              npm
 combined-stream              1.0.8                               npm

@@ -5,13 +5,15 @@
 //
 //   new EmbedBuilder(summaryToEmbed(summary, { channelName, date }))
 //   new EmbedBuilder(findResultsEmbed(result, scope))
+//   new EmbedBuilder(askResultEmbed(result, { channelName, period }))
+//   new EmbedBuilder(helpEmbed(commands.map((c) => c.toJSON())))
 //
-// Kept separate from slashCommands.js (which handles commands) and
-// ollama/summarizer.js (which makes summaries), so each file has one job.
+// Kept separate from the commands (commands/) and ollama/ (which makes
+// summaries and answers), so each file has one job.
 // This file uses require/module.exports because deploy-commands.js loads it
 // (through slashCommands.js) without the build step.
 
-const { escapeMarkdown } = require("discord.js");
+const { escapeMarkdown, PermissionFlagsBits } = require("discord.js");
 
 // =============================================================================
 // /summary
@@ -19,7 +21,7 @@ const { escapeMarkdown } = require("discord.js");
 
 // Escape Discord markdown so model text shows exactly as written: a topic like
 // "*urgent*" stays literal instead of turning italic, and "@everyone" can't
-// render as a mention. (slashCommands.js also blocks pings with allowedMentions.)
+// render as a mention. (The commands also block pings with allowedMentions.)
 const esc = (s) => s.replace(/([\\`*_~|>#[\]()<@])/g, "\\$1");
 
 // Shorten text to a maximum length, ending with "…" when cut
@@ -94,36 +96,126 @@ function summaryToEmbed(summary, { channelName, date }) {
 // Most dates listed in one /find reply (an embed description holds 4096 characters)
 const FIND_MAX_DATES = 15;
 
+// One /find entry:
+//   **2026-11-05** · 3 message(s) · #general (2), #dev (1)
+//   > noah: ollama timed out
+function findEntry(day) {
+  const where = day.channels.map((c) => `#${c.channelName} (${c.hits})`).join(", ");
+  const { author, text } = day.channels[0].sample;
+  return `**${day.date}** · ${day.hits} message(s) · ${where}\n> ${escapeMarkdown(author)}: ${escapeMarkdown(text)}`;
+}
+
 /**
- * Turn a logStore.searchLogs() result into embed data.
- *   scope - where was searched, for the footer: "#general" or "5 channel(s)"
- *
- * One entry per date, newest first:
- *   **2026-11-05** · 3 message(s) · #general (2), #dev (1)
- *   > noah: ollama timed out
+ * Split /find results into pages: up to FIND_MAX_DATES dates each, and short
+ * enough for one embed description (a day found in many channels makes a
+ * long entry). Every date lands on some page, so none are dropped.
+ * Returns an array of pages, each an array of entry strings. Always at least one page.
  */
-function findResultsEmbed(result, scope) {
-  const entries = result.dates.slice(0, FIND_MAX_DATES).map((day) => {
-    const where = day.channels.map((c) => `#${c.channelName} (${c.hits})`).join(", ");
-    const { author, text } = day.channels[0].sample;
-    return `**${day.date}** · ${day.hits} message(s) · ${where}\n> ${escapeMarkdown(author)}: ${escapeMarkdown(text)}`;
-  });
-
-  // Drop entries from the end if a lot of channels made it too long for one embed
-  let description = entries.join("\n\n");
-  while (description.length > 4000 && entries.length > 1) {
-    entries.pop();
-    description = entries.join("\n\n");
+function findPages(result) {
+  const pages = [[]];
+  let length = 0;
+  for (const day of result.dates) {
+    const entry = findEntry(day);
+    let page = pages[pages.length - 1];
+    const full = page.length >= FIND_MAX_DATES || (page.length && length + 2 + entry.length > 4000);
+    if (full) {
+      page = [];
+      pages.push(page);
+      length = 0;
+    }
+    page.push(entry.slice(0, 4000));
+    length += (page.length > 1 ? 2 : 0) + Math.min(entry.length, 4000);
   }
+  return pages;
+}
 
-  const shown = entries.length < result.dates.length ? ` · showing the newest ${entries.length}` : "";
+/**
+ * Turn a logStore.searchLogs() result into embed data for one page.
+ *   scope - where was searched, for the footer: "#general" or "5 channel(s)"
+ *   page  - which page to show, starting at 0 (kept within range)
+ *
+ * One entry per date, newest first. When there's more than one page, the
+ * footer says which page this is, and /find adds buttons to move between them.
+ */
+function findResultsEmbed(result, scope, page = 0) {
+  const pages = findPages(result);
+  const index = Math.min(Math.max(page, 0), pages.length - 1);
+  const pageNote = pages.length > 1
+  ? ` · Page ${index + 1} of ${pages.length} (showing the newest ${pages[0].length} dates first)`
+  : "";
   return {
     title: `"${result.topic}" came up on ${result.dates.length} day(s)`.slice(0, 256),
-    description,
+    description: pages[index].join("\n\n"),
     footer: {
-      text: `${result.totalHits} message(s) in ${scope}, ${result.daysSearched} day(s) of logs searched${shown}. Use /log or /summary on a date for details.`,
+      text: `${result.totalHits} message(s) in ${scope}, ${result.daysSearched} day(s) of logs searched${pageNote}. Use /log or /summary on a date for details.`,
     },
   };
 }
 
-module.exports = { summaryToEmbed, findResultsEmbed, FIND_MAX_DATES };
+// =============================================================================
+// /ask
+// =============================================================================
+
+/**
+ * The answer, then the messages it cites, so users can check them in /log.
+ * @param {{ answer: string, sources: { author: string, date: string, time: string }[] }} result - from askLogs()
+ * @param {{ channelName: string, period: string }} meta
+ */
+function askResultEmbed(result, { channelName, period }) {
+  const sources = result.sources.map(({ author, date, time }) => `- ${escapeMarkdown(author)} · ${date} ${time}`);
+  return {
+    title: `#${channelName} · ${period}`,
+    description: `${escapeMarkdown(result.answer)}\n\n**Sources in /log**\n${sources.join("\n")}`,
+  };
+}
+
+// =============================================================================
+// /help
+// =============================================================================
+
+// The permission line for a command, or null if anyone can use it
+function commandPermissionLabel(command) {
+  if (!command.default_member_permissions) return null;
+
+  const permissions = BigInt(command.default_member_permissions);
+  if (permissions & PermissionFlagsBits.ManageGuild) return "Requires Manage Server.";
+  if (permissions & PermissionFlagsBits.ManageMessages) return "Requires Manage Messages.";
+  return "Requires additional server permissions.";
+}
+
+/**
+ * One field per command: usage, description, options and required permission.
+ * Built from the command definitions, so it never goes out of date.
+ * @param {object[]} commands - each command's definition as JSON (builder.toJSON())
+ */
+function helpEmbed(commands) {
+  const fields = commands.map((command) => {
+    const usage = (command.options ?? [])
+      .map((option) => (option.required ? `<${option.name}>` : `[${option.name}]`))
+      .join(" ");
+    const optionDetails = (command.options ?? [])
+      .map((option) => `• \`${option.name}\` (${option.required ? "required" : "optional"}): ${option.description}`)
+      .join("\n");
+    const permission = commandPermissionLabel(command);
+    const value = [
+      `**Usage:** \`/${command.name}${usage ? ` ${usage}` : ""}\``,
+      command.description,
+      optionDetails ? `**Options**\n${optionDetails}` : "",
+      permission,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    return { name: `/${command.name}`, value };
+  });
+
+  return {
+    color: 0x5865f2,
+    title: "Available commands",
+    description:
+      "Required options use `<name>`; optional options use `[name]`. Option descriptions explain accepted values and defaults.",
+    fields,
+  };
+}
+
+module.exports = { summaryToEmbed, findResultsEmbed, findPages, askResultEmbed, helpEmbed, FIND_MAX_DATES };

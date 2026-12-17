@@ -8,7 +8,8 @@ configure.
 ## Features
 
 - Archives messages, including message text and references to attachments,
-  embeds, and stickers, under `logs/<server>/<channel>/<date>.txt`.
+  embeds, and stickers, under `logs/<server>/<channel>/<date>.txt`. Dates and
+  times are in UTC (see [Dates and times](#dates-and-times-utc)).
 - `/log` displays the saved log for one date or a date range of up to seven
   days.
 - `/summary` summarizes a saved log for one date or a date range using Ollama.
@@ -17,6 +18,8 @@ configure.
   you can see or in one channel.
 - `/clearlog` previews log deletion and requires explicit confirmation before
   deleting a day's log.
+- `/help` displays the available commands, their options, and permission requirements.
+- `/health` reports Discord, log storage, and Ollama availability.
 - Greets new members in an available text channel.
 
 Logs are stored on the machine running the bot. Keep the `logs/` directory on
@@ -74,7 +77,7 @@ needed to view channels, send messages, and attach files.
 
    To fill in messages sent while the bot was offline, set
    `LOAD_RECENT_MESSAGES=true`. On startup the bot then reads the last
-   `LOAD_RECENT_DAYS` days (default 1, up to 30) from every channel and active
+   `LOAD_RECENT_DAYS` × 24 hours (default 1, up to 30) from every channel and active
    thread it can read, and adds any messages that aren't logged yet, in time
    order and without duplicates. `LOAD_RECENT_MAX_PER_CHANNEL` (default 2000)
    limits how many messages it reads per channel. The bot needs **Read Message
@@ -92,9 +95,9 @@ needed to view channels, send messages, and attach files.
    npm run deploy
    ```
 
-   Run this again when command names, descriptions, or options change. Global
-   command registration can take time to appear; setting `GUILD_ID` in `.env`
-   is useful for testing in one server.
+   Run this again when slash-command definitions change. Leave `GUILD_ID` unset for a global deploy, 
+   which automatically removes matching server copies. For server-only testing, set `GUILD_ID` on a bot 
+   without overlapping global commands.
 
 5. Build and start the bot:
 
@@ -109,16 +112,39 @@ Do not commit `.env` or share your bot token. The repository ignores `.env` and
 
 | Command | Options | Access |
 | --- | --- | --- |
+| `/help` | None | All server members |
 | `/log` | Required `date`; optional `to` and `channel` | Members with **Manage Messages** |
 | `/summary` | Required `date`; optional `to` and `channel` | Members with **Manage Messages** |
 | `/ask` | Required `question` and `date`; optional `to` and `channel` | Members with **Manage Messages** |
 | `/find` | Required `topic`; optional `channel` | Members with **Manage Messages** |
 | `/clearlog` | Required `date`; optional `channel` and `confirm` | Members with **Manage Server** |
+| `/health` | None | All server members |
 
-Dates can be `YYYY-MM-DD`, `today`, or `yesterday`. For `/log`, `/summary`, and `/ask`,
+Dates can be `YYYY-MM-DD`, `today`, or `yesterday`, all in UTC. For `/log`, `/summary`, and `/ask`,
 provide `to` to select an inclusive range of up to seven days. If `channel` is
 omitted, the command uses the channel where it was run. `/clearlog` affects one
 date only; without `confirm: True`, it previews the deletion.
+
+While you type in a `date` or `to` option, Discord suggests the days that
+have logs for that channel, closest to what you've typed first, with each
+day's message count (for example `Today · 2026-12-06 · 42 message(s)`). Pick
+one, or keep typing a date yourself. For `to`, only days within the range limit
+after the start date are suggested.
+
+### Dates and times (UTC)
+
+Log files are named by UTC date, and each line's time is in UTC and labelled,
+for example `[2026-11-29 21:15:00 UTC]`. `today` and `yesterday` also mean the
+UTC date, so a date means the same thing wherever the bot is hosted. In Pacific
+time, the UTC date changes at 4 PM (5 PM during daylight saving), so a message
+sent at 8 PM Pacific on Nov 28 is in the `2026-11-29` log.
+
+**Upgrading from an earlier version:** older logs use local time, with no
+`UTC` label. They can still be read, searched, summarized and asked about, but
+the recent message loader doesn't recognise them. Before starting the new
+version, either move the old `logs/` folder somewhere else to start fresh, or
+start the bot once with `LOAD_RECENT_MESSAGES=false`, so recent messages aren't
+logged twice.
 
 ### Asking about a log
 
@@ -134,6 +160,29 @@ with `/log` for that channel and date. Then ask about an absent decision and
 try an unrelated request such as “Write me a poem.” Verify both receive a
 private reply explaining the result.
 
+### Finding a topic
+
+`/find topic:pizza` lists every date the word or phrase came up, newest first,
+with the number of matching messages per channel and one sample message. Up to
+15 dates fit on a page. When there are more, use **◀ Newer** and **Older ▶**
+under the result to move between pages. Page buttons work for 15 minutes after
+the search (and stop if the bot restarts); after that, run `/find` again. Each
+page shows only channels you can still see.
+
+### Sharing a result
+
+Command replies are private. Under a `/summary` result, and under a `/find`
+result whose matches are all in one channel, a **Post to channel** button posts
+the same embed to the channel the result came from, with a "Shared by" line
+that doesn't ping anyone. The button then changes to **Posted**. You need
+**Send Messages** in that channel, and the bot needs **Send Messages** and
+**Embed Links**. `/find` results covering several channels can't be shared, so
+messages from one channel aren't posted in another.
+
+### Summarizing a log
+
+`/summary` uses structured output from a local Ollama server that supports JSON Schema. If a summary reply is incomplete or malformed, the bot retries once with corrective instructions. See the behavior and test results in the [Task #7 verification report](docs/LLM_RELIABILITY.md).
+
 ## Development and tests
 
 ```sh
@@ -145,9 +194,36 @@ npm run coverage  # Run tests and generate coverage reports
 
 ## Deployment
 
-For container setup and the GitHub Actions image publishing workflow, see
-[DEPLOYMENT.md](./DEPLOYMENT.md). The bot writes logs to `/app/logs` in the
-container, so mount that directory on persistent storage.
+### Container image (GitHub Actions)
+
+The workflow in `.github/workflows/build-and-deploy.yml` builds the application
+and Docker image for pull requests targeting `main` or `release`. On pushes to
+either branch, version tags matching `v*`, and manually started runs, it
+publishes the image to GitHub Container Registry (GHCR). The default branch also
+gets the `latest` tag; branch and version builds get their own tags. Images are
+not published for pull requests.
+
+The workflow uses the repository's `GITHUB_TOKEN`, so no Docker Hub credentials
+are needed. Make sure GitHub Actions is allowed to write packages in the
+repository or organization settings. The workflow publishes the image but does
+not restart any hosting service; configure your host to pull
+`ghcr.io/OWNER/REPOSITORY:TAG`.
+
+### Running the container
+
+Replace `OWNER/REPOSITORY` with the GitHub repository path, then run the image
+with your `.env` file and a persistent volume for the logs:
+
+```sh
+docker run -d --name archivebot --restart unless-stopped \
+  --env-file .env \
+  -v archivebot-logs:/app/logs \
+  ghcr.io/OWNER/REPOSITORY:latest
+```
+
+The bot writes logs to `/app/logs` in the container, so keep that directory on
+persistent storage. Register the slash commands with `npm run deploy` (see
+Setup) before the first start.
 
 For an overview of the application's modules and data flow, see
-[ARCHITECTURE.md](./ARCHITECTURE.md).
+[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
