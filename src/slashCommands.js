@@ -32,6 +32,7 @@
 const { Events, EmbedBuilder } = require("discord.js");
 const { helpEmbed } = require("./embeds");
 const { formatSlashError, sendCommandError, logCommandError } = require("./slashErrors");
+const { isShareButton, handleShareButton } = require("./commands/helpers/share");
 
 // In the order /help lists them
 const COMMAND_MODULES = [
@@ -75,6 +76,18 @@ function registerSlashCommands(client, store) {
       } catch (err) {
         console.warn(`[slash] Autocomplete for /${interaction.commandName} failed: ${err.message}`);
         await interaction.respond([]).catch(() => {});
+      }
+      return;
+    }
+    
+    // "Post to channel" button under a /summary or /find result
+    if (isShareButton(interaction)) {
+      if (!interaction.inGuild()) return;
+      try {
+        await handleShareButton(interaction);
+      } catch (err) {
+        console.error("[slash] Post to channel failed:", err);
+        await sendCommandError(interaction, formatSlashError(err));
       }
       return;
     }

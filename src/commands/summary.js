@@ -6,6 +6,7 @@ const { summaryToEmbed } = require("../embeds");
 const { addDateRangeOptions, addChannelOption } = require("./helpers/options");
 const { pickChannel, readRequestedLogs } = require("./helpers/interaction");
 const { suggestDates } = require("./helpers/dateSuggestions");
+const { shareButtonRow } = require("./helpers/share");
 
 const data = addChannelOption(
   addDateRangeOptions(
@@ -70,7 +71,12 @@ async function execute(interaction, store) {
     }
 
     const embed = new EmbedBuilder(summaryToEmbed(summary, { channelName: logs.channelName, date: logs.period }));
-    return interaction.editReply({ content: "", embeds: [embed], allowedMentions: { parse: [] } });
+    return interaction.editReply({
+      content: "",
+      embeds: [embed],
+      components: [shareButtonRow(channel.id)], // "Post to channel"
+      allowedMentions: { parse: [] },
+    });
   } finally {
     summariesInProgress.delete(lockKey);
   }
