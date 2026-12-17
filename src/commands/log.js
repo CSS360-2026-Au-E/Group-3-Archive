@@ -4,6 +4,8 @@ const { SlashCommandBuilder, PermissionFlagsBits, AttachmentBuilder } = require(
 const { addDateRangeOptions, addChannelOption } = require("./helpers/options");
 const { pickChannel, readRequestedLogs } = require("./helpers/interaction");
 const { suggestDates } = require("./helpers/dateSuggestions");
+const { getTimezone } = require("../timezoneStore");
+const { formatLogForDisplay } = require("../logsys/displayFormat");
 
 const CHAT_LIMIT = 1800; // print in chat below this many characters, attach above
 const UPLOAD_LIMIT = 10 * 1024 * 1024; // Discord's default upload limit (10 MB)
@@ -26,18 +28,23 @@ async function execute(interaction, store) {
   const logs = await readRequestedLogs(interaction, store, channel);
   if (logs.empty) return interaction.editReply(logs.empty);
 
+  const timezone = getTimezone(interaction.user.id);
+  const displayText = formatLogForDisplay(logs.text, timezone, {
+  guildName: interaction.guild.name,
+  channelName: logs.channelName,
+});
+
   // e.g. "Log for #general from 2026-11-01 to 2026-11-07 (42 message(s) across 3 day(s)):"
   const days = logs.range ? ` across ${logs.range.days.length} day(s)` : "";
   const header = `Log for #${logs.channelName} ${logs.when} (${logs.count} message(s)${days}):`;
 
   // Short: print in a code block (break up any ``` so the block doesn't close early)
-  if (logs.text.length <= CHAT_LIMIT) {
-    const safeText = logs.text.replace(/```/g, "`​``");
-    return interaction.editReply(`${header}\n\`\`\`\n${safeText}\n\`\`\``);
-  }
+  if (displayText.length <= CHAT_LIMIT) {
+  return interaction.editReply(`${header}\n\n${displayText}`);
+}
 
   // Long: send as a .txt attachment
-  const buffer = Buffer.from(logs.text, "utf8");
+  const buffer = Buffer.from(displayText.replace(/\*\*/g, ""), "utf8");
   if (buffer.length > UPLOAD_LIMIT) {
     return interaction.editReply(`That log is too large to upload (${(buffer.length / 1048576).toFixed(1)} MB).`);
   }
