@@ -32,6 +32,8 @@
 const { Events, EmbedBuilder } = require("discord.js");
 const { helpEmbed } = require("./embeds");
 const { formatSlashError, sendCommandError, logCommandError } = require("./slashErrors");
+const { isShareButton, handleShareButton } = require("./commands/helpers/share");
+const { isFindPageButton, handleFindPageButton } = require("./commands/find");
 
 // In the order /help lists them
 const COMMAND_MODULES = [
@@ -42,6 +44,12 @@ const COMMAND_MODULES = [
   require("./commands/find"),
   require("./commands/help"),
   require("./commands/health"),
+];
+
+// Buttons under command results: [does it match?, handler, name for the console]
+const BUTTON_HANDLERS = [
+  [isShareButton, handleShareButton, "Post to channel"],
+  [isFindPageButton, handleFindPageButton, "/find page"],
 ];
 
 // Definitions, for deploy-commands.js and /help
@@ -75,6 +83,20 @@ function registerSlashCommands(client, store) {
       } catch (err) {
         console.warn(`[slash] Autocomplete for /${interaction.commandName} failed: ${err.message}`);
         await interaction.respond([]).catch(() => {});
+      }
+      return;
+    }
+
+    // Buttons under a result: "Post to channel", and /find's page buttons
+    const buttonHandler = BUTTON_HANDLERS.find(([matches]) => matches(interaction));
+    if (buttonHandler) {
+      if (!interaction.inGuild()) return;
+      const [, handle, name] = buttonHandler;
+      try {
+        await handle(interaction);
+      } catch (err) {
+        console.error(`[slash] ${name} button failed:`, err);
+        await sendCommandError(interaction, formatSlashError(err));
       }
       return;
     }

@@ -160,6 +160,25 @@ with `/log` for that channel and date. Then ask about an absent decision and
 try an unrelated request such as “Write me a poem.” Verify both receive a
 private reply explaining the result.
 
+### Finding a topic
+
+`/find topic:pizza` lists every date the word or phrase came up, newest first,
+with the number of matching messages per channel and one sample message. Up to
+15 dates fit on a page. When there are more, use **◀ Newer** and **Older ▶**
+under the result to move between pages. Page buttons work for 15 minutes after
+the search (and stop if the bot restarts); after that, run `/find` again. Each
+page shows only channels you can still see.
+
+### Sharing a result
+
+Command replies are private. Under a `/summary` result, and under a `/find`
+result whose matches are all in one channel, a **Post to channel** button posts
+the same embed to the channel the result came from, with a "Shared by" line
+that doesn't ping anyone. The button then changes to **Posted**. You need
+**Send Messages** in that channel, and the bot needs **Send Messages** and
+**Embed Links**. `/find` results covering several channels can't be shared, so
+messages from one channel aren't posted in another.
+
 ### Summarizing a log
 
 `/summary` uses structured output from a local Ollama server that supports JSON Schema. If a summary reply is incomplete or malformed, the bot retries once with corrective instructions. See the behavior and test results in the [Task #7 verification report](docs/LLM_RELIABILITY.md).

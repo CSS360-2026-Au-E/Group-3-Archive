@@ -285,7 +285,7 @@ describe("Recent message loader (recentLoader.js)", function () {
     it("runs once when the bot is ready when turned on", function () {
       const events = [];
       registerRecentLoader({ once: (name) => events.push(name) }, { logDir }, { LOAD_RECENT_MESSAGES: "true" });
-      assert.deepStrictEqual(events, ["ready"]);
+      assert.deepStrictEqual(events, [require("discord.js").Events.ClientReady]); // "clientReady" since discord.js 14.22
     });
   });
 });

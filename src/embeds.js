@@ -96,34 +96,56 @@ function summaryToEmbed(summary, { channelName, date }) {
 // Most dates listed in one /find reply (an embed description holds 4096 characters)
 const FIND_MAX_DATES = 15;
 
+// One /find entry:
+//   **2026-11-05** · 3 message(s) · #general (2), #dev (1)
+//   > noah: ollama timed out
+function findEntry(day) {
+  const where = day.channels.map((c) => `#${c.channelName} (${c.hits})`).join(", ");
+  const { author, text } = day.channels[0].sample;
+  return `**${day.date}** · ${day.hits} message(s) · ${where}\n> ${escapeMarkdown(author)}: ${escapeMarkdown(text)}`;
+}
+
 /**
- * Turn a logStore.searchLogs() result into embed data.
- *   scope - where was searched, for the footer: "#general" or "5 channel(s)"
- *
- * One entry per date, newest first:
- *   **2026-11-05** · 3 message(s) · #general (2), #dev (1)
- *   > noah: ollama timed out
+ * Split /find results into pages: up to FIND_MAX_DATES dates each, and short
+ * enough for one embed description (a day found in many channels makes a
+ * long entry). Every date lands on some page, so none are dropped.
+ * Returns an array of pages, each an array of entry strings. Always at least one page.
  */
-function findResultsEmbed(result, scope) {
-  const entries = result.dates.slice(0, FIND_MAX_DATES).map((day) => {
-    const where = day.channels.map((c) => `#${c.channelName} (${c.hits})`).join(", ");
-    const { author, text } = day.channels[0].sample;
-    return `**${day.date}** · ${day.hits} message(s) · ${where}\n> ${escapeMarkdown(author)}: ${escapeMarkdown(text)}`;
-  });
-
-  // Drop entries from the end if a lot of channels made it too long for one embed
-  let description = entries.join("\n\n");
-  while (description.length > 4000 && entries.length > 1) {
-    entries.pop();
-    description = entries.join("\n\n");
+function findPages(result) {
+  const pages = [[]];
+  let length = 0;
+  for (const day of result.dates) {
+    const entry = findEntry(day);
+    let page = pages[pages.length - 1];
+    const full = page.length >= FIND_MAX_DATES || (page.length && length + 2 + entry.length > 4000);
+    if (full) {
+      page = [];
+      pages.push(page);
+      length = 0;
+    }
+    page.push(entry.slice(0, 4000));
+    length += (page.length > 1 ? 2 : 0) + Math.min(entry.length, 4000);
   }
+  return pages;
+}
 
-  const shown = entries.length < result.dates.length ? ` · showing the newest ${entries.length}` : "";
+/**
+ * Turn a logStore.searchLogs() result into embed data for one page.
+ *   scope - where was searched, for the footer: "#general" or "5 channel(s)"
+ *   page  - which page to show, starting at 0 (kept within range)
+ *
+ * One entry per date, newest first. When there's more than one page, the
+ * footer says which page this is, and /find adds buttons to move between them.
+ */
+function findResultsEmbed(result, scope, page = 0) {
+  const pages = findPages(result);
+  const index = Math.min(Math.max(page, 0), pages.length - 1);
+  const pageNote = pages.length > 1 ? ` · Page ${index + 1} of ${pages.length}` : "";
   return {
     title: `"${result.topic}" came up on ${result.dates.length} day(s)`.slice(0, 256),
-    description,
+    description: pages[index].join("\n\n"),
     footer: {
-      text: `${result.totalHits} message(s) in ${scope}, ${result.daysSearched} day(s) of logs searched${shown}. Use /log or /summary on a date for details.`,
+      text: `${result.totalHits} message(s) in ${scope}, ${result.daysSearched} day(s) of logs searched${pageNote}. Use /log or /summary on a date for details.`,
     },
   };
 }
@@ -194,4 +216,4 @@ function helpEmbed(commands) {
   };
 }
 
-module.exports = { summaryToEmbed, findResultsEmbed, askResultEmbed, helpEmbed, FIND_MAX_DATES };
+module.exports = { summaryToEmbed, findResultsEmbed, findPages, askResultEmbed, helpEmbed, FIND_MAX_DATES };

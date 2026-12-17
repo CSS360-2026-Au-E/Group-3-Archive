@@ -25,13 +25,21 @@ function locationOf(message) {
   return message.guild ? `${message.guild.name} #${message.channel.name}` : "DM";
 }
 
+// "name#0" for every user, as discord.js 14.5 wrote it. Newer discord.js
+// versions drop the "#0" from user.tag, so logs written before and after the
+// update would name the same person two ways, and the recent message loader
+// would log each message a second time.
+function authorTag(user) {
+  return user.username != null && user.discriminator != null ? `${user.username}#${user.discriminator}` : user.tag;
+}
+
 /**
  * Turn a discord.js message into one log entry (ending in a newline).
  * Multi-line text and attachments, embeds and stickers go on indented lines.
  */
 function formatMessage(message) {
   const d = message.createdAt;
-  const author = `${message.author.tag}${message.author.bot ? " [BOT]" : ""}`;
+  const author = `${authorTag(message.author)}${message.author.bot ? " [BOT]" : ""}`;
 
   // Keep multi-line messages readable by indenting continuation lines
   let text = (message.content || "").replace(/\n/g, "\n    ");
