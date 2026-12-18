@@ -70,12 +70,26 @@ const handlers = Object.fromEntries(
   COMMAND_MODULES.map((command) => [command.data.toJSON().name, command.execute])
 );
 
+const timezoneCommand = COMMAND_MODULES.find(
+  (command) => command.data.toJSON().name === "timezone"
+);
+
 function buildHelpEmbed() {
   return new EmbedBuilder(helpEmbed(commands.map((command) => command.toJSON())));
 }
 
 function registerSlashCommands(client, store) {
   client.on(Events.InteractionCreate, async (interaction) => {
+        // Handle timezone dropdown selections
+    if (timezoneCommand?.isTimezoneSelectMenu?.(interaction)) {
+      try {
+        await timezoneCommand.handleSelectMenu(interaction);
+      } catch (err) {
+        console.error("[slash] Timezone selection failed:", err);
+        await sendCommandError(interaction, formatSlashError(err));
+      }
+      return;
+    }
     // Suggestions while typing an option. No reply needed if it fails: Discord
     // just shows no suggestions, and the user can still type a value.
     if (interaction.isAutocomplete?.()) {

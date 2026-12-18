@@ -140,7 +140,9 @@ function findPages(result) {
  */
 function findResultsEmbed(result, scope, page = 0, pages = findPages(result)) {
   const index = Math.min(Math.max(page, 0), pages.length - 1);
-  const pageNote = pages.length > 1 ? ` · Page ${index + 1} of ${pages.length}` : "";
+  const pageNote = pages.length > 1
+  ? ` · Page ${index + 1} of ${pages.length} (showing the newest ${pages[0].length} dates first)`
+  : "";
   return {
     title: `"${result.topic}" came up on ${result.dates.length} day(s)`.slice(0, 256),
     description: pages[index].join("\n\n"),
