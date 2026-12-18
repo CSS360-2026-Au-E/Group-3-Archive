@@ -16,7 +16,7 @@ flowchart TB
 
     subgraph CMDS["slash commands"]
         SC["slashCommands.js<br/>command list + runs each command"]
-        CMD["commands/<br/>log, clearlog, summary, ask, find, help<br/>(+ helpers/)"]
+        CMD["commands/<br/>log, clearlog, summary, ask, find,<br/>help, health, timezone<br/>(+ helpers/)"]
         EMB["embeds.js<br/>builds the reply embeds"]
         ERR["slashErrors.js<br/>clear error messages"]
     end
@@ -37,6 +37,7 @@ flowchart TB
     end
 
     FILES[("logs/<br/>server / channel / YYYY-MM-DD.txt")]
+    TZ[("data/timezones.json<br/>each member's /timezone choice")]
     OLLAMA(["Ollama<br/>local AI model"])
     DEPLOY["deploy-commands.js<br/>npm run deploy"]
 
@@ -60,6 +61,7 @@ flowchart TB
 
     %% Logging: reading, clearing, searching
     CMD --> LS
+    CMD -- "save / read time zone" --> TZ
     LS --> SEARCH
     LS --> FMT
     SEARCH --> FMT
@@ -93,7 +95,7 @@ flowchart TB
 - **Settings:** every `.env` value is read in `config.js`, so defaults and limits are in one place.
 - **The log format:** `logFormat.js` is the only place that knows how a log line looks. Everything that writes or reads log files goes through it, so a format change is made once. Dates and times are in UTC (`logUtils.js`). Lines written before the switch have local times with no `UTC` label; they can still be read, but the recent message loader doesn't recognise them.
 - **Writing logs:** `messageLogger` appends each new message. If `LOAD_RECENT_MESSAGES=true`, `recentLoader` also fetches recent history when the bot starts and inserts any messages that were missed while it was offline, in time order and without duplicates. Both write through one shared queue, so they never write the same file at once.
-- **Slash commands:** each command has its own file in `commands/` with its definition (`data`) and handler (`execute`); shared helpers are in `commands/helpers/`: `options.js` (common options), `interaction.js` (picking the channel, reading the requested logs) and `dateSuggestions.js` (suggesting dates as you type). `slashCommands.js` collects them into one list (used by `deploy-commands.js` and `/help`) and runs the right handler, privately, with one shared error handler. To add a command, add a file and list it there.
+- **Slash commands:** each command has its own file in `commands/` with its definition (`data`) and handler (`execute`); shared helpers are in `commands/helpers/`: `options.js` (common options), `interaction.js` (picking the channel, reading the requested logs), `dateSuggestions.js` (suggesting dates as you type), `share.js` (the "Post to channel" button) and `timezones.js` (each member's `/timezone` choice, and showing `/log` in it). `slashCommands.js` collects them into one list (used by `deploy-commands.js` and `/help`) and runs the right handler, privately, with one shared error handler. To add a command, add a file and list it there.
 - **Reading logs:** every slash command goes through `logStore`. It's the only part that reads or deletes log files. `/find` uses `logStore.searchLogs`, which uses `logSearch` for the topic matching.
 - **Summaries and questions:** `/summary` and `/ask` get the text from `logStore` and pass it to `summarizer` or `ask`. Both talk to Ollama only through `client.js`, which limits how many requests run at once (`OLLAMA_MAX_CONCURRENT`, shared by both commands) and stops before Discord's 15-minute reply window closes (`SUMMARY_TIME_LIMIT_SECONDS`).
 - **Replies:** `embeds.js` builds the `/summary`, `/find`, `/ask` and `/help` embeds, and `slashErrors.js` turns any error into a clear message for the user, with the technical details written to the console.

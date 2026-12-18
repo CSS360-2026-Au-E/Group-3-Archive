@@ -139,6 +139,7 @@ describe("Summarizer (summarizer.js)", function () {
 
   describe("response validation", function () {
     const summary = JSON.parse(GOOD_REPLY);
+    // Unusable replies: rejected, retried once, then a user-facing error
     const malformed = [
       ["an empty object", {}],
       ["an array instead of an object", []],
@@ -146,14 +147,6 @@ describe("Summarizer (summarizer.js)", function () {
       ["a blank overview", { ...summary, overview: " \t\n" }],
       ["a numeric overview", { ...summary, overview: 3 }],
       ["a non-array list", { ...summary, topics: {} }],
-      ["a malformed topic after a valid topic", { ...summary, topics: [...summary.topics, null] }],
-      ["a topic missing its outcome", { ...summary, topics: [{ topic: "Demo", summary: "Plans" }] }],
-      ["a topic with a blank description", { ...summary, topics: [{ topic: "Demo", summary: " ", outcome: "" }] }],
-      ["an action item with a numeric owner", { ...summary, actionItems: [{ task: "Plan", owner: 7, due: "" }] }],
-      ["an action item missing its deadline", { ...summary, actionItems: [{ task: "Plan", owner: "" }] }],
-      ["an action item with a blank task", { ...summary, actionItems: [{ task: " ", owner: "", due: "" }] }],
-      ["a non-string decision", { ...summary, decisions: ["Hold a demo", false] }],
-      ["a blank question", { ...summary, openQuestions: ["\t"] }],
     ];
 
     for (const [name, reply] of malformed) {
@@ -168,6 +161,38 @@ describe("Summarizer (summarizer.js)", function () {
         assert.strictEqual(calls.length, 2);
       });
     }
+
+    // Bad entries inside the lists: dropped, the rest kept, no retry
+    const badEntries = [
+      ["a malformed topic after a valid topic", { topics: [...summary.topics, null] }, "topics", summary.topics],
+      ["a topic with a blank description", { topics: [...summary.topics, { topic: "Demo", summary: " ", outcome: "" }] }, "topics", summary.topics],
+      ["an action item with a blank task", { actionItems: [{ task: " ", owner: "", due: "" }, { task: "Plan", owner: "", due: "" }] }, "actionItems", [{ task: "Plan", owner: "", due: "" }]],
+      ["a non-string decision", { decisions: ["Hold a demo", false] }, "decisions", ["Hold a demo"]],
+      ["a blank question", { openQuestions: ["\t", "Which room?"] }, "openQuestions", ["Which room?"]],
+    ];
+
+    for (const [name, change, field, expected] of badEntries) {
+      it(`drops ${name} and keeps the rest in one attempt`, async function () {
+        fakeOllama(() => JSON.stringify({ ...summary, ...change }));
+
+        const result = await summarizeLog(LOG, META);
+        assert.deepStrictEqual(result[field], expected);
+        assert.strictEqual(calls.length, 1);
+      });
+    }
+
+    it("fills in missing optional fields of an entry", async function () {
+      fakeOllama(() => JSON.stringify({
+        ...summary,
+        topics: [{ topic: "Demo", summary: "Plans" }],
+        actionItems: [{ task: "Plan", owner: 7 }],
+      }));
+
+      const result = await summarizeLog(LOG, META);
+      assert.deepStrictEqual(result.topics, [{ topic: "Demo", summary: "Plans", outcome: "" }]);
+      assert.deepStrictEqual(result.actionItems, [{ task: "Plan", owner: "", due: "" }]);
+      assert.strictEqual(calls.length, 1);
+    });
 
     it("accepts empty lists and trims the overview in one attempt", async function () {
       fakeOllama(() => JSON.stringify({ ...summary, overview: " A short chat. ", topics: [] }));

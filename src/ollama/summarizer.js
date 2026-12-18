@@ -68,7 +68,6 @@
 // =============================================================================
 
 const { chat, SummaryError, withOllamaSlot, timeLeft, requestJson } = require("./client");
-const { SUMMARY_SCHEMA, validateSummaryShape } = require("./summarySchema");
 const { splitLogEntries, parseEntry } = require("../logsys/logFormat");
 const { getConfig } = require("../config");
 
@@ -152,7 +151,7 @@ function chunkMessages(messages, chunkChars = getConfig().summary.chunkChars) {
 //   - "system": the rules and the exact JSON shape we want back
 //   - "user":   the actual content (a part of the log, or the part summaries)
 //
-// Keep the example and formatting aligned with the fields in summarySchema.js.
+// Keep the example and formatting aligned with SUMMARY_SCHEMA below.
 
 // The JSON shape the model must return. Writing it as an example (rather than
 // describing it in words) makes small local models far more reliable.
@@ -180,6 +179,19 @@ Only list something as a decision or action item if the log clearly shows it.
 Keep wording short and factual. Empty arrays are fine.
 Return ONLY valid JSON in exactly this shape:
 ${SHAPE}`;
+
+// The shape Ollama is asked to return (JSON Schema, sent as "format")
+const text = { type: "string" };
+const nonEmptyText = { type: "string", minLength: 1 };
+const requiredObject = (properties) => ({ type: "object", properties, required: Object.keys(properties) });
+
+const SUMMARY_SCHEMA = requiredObject({
+  overview: nonEmptyText,
+  topics: { type: "array", items: requiredObject({ topic: nonEmptyText, summary: nonEmptyText, outcome: text }) },
+  decisions: { type: "array", items: nonEmptyText },
+  actionItems: { type: "array", items: requiredObject({ task: nonEmptyText, owner: text, due: text }) },
+  openQuestions: { type: "array", items: nonEmptyText },
+});
 
 const SUMMARY_REQUEST = {
   schema: SUMMARY_SCHEMA,
@@ -242,8 +254,18 @@ Merge them into ONE summary of the whole ${scope}:
 // Step 6: validating the model's answer
 // =============================================================================
 //
-// Validate the whole response before trimming text and enforcing display limits.
-const clip = (value, max) => value.trim().slice(0, max);
+// Even with a schema, a small model can return odd output. A reply is rejected
+// (and retried once) only if it can't be used at all: not an object, a blank
+// overview, or a missing or non-list field. Bad entries inside the lists (a
+// topic with no name, a blank decision) are dropped and the rest is kept.
+
+const LIST_FIELDS = ["topics", "decisions", "actionItems", "openQuestions"];
+const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : ""); // text, trimmed and capped; else ""
+const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+
+function invalidSummary(detail) {
+  throw new SummaryError("The model returned an unreadable summary.", "bad_output", detail);
+}
 
 function normalizeSummary(raw) {
   // Accept either the raw JSON text from the model or an already-parsed object
@@ -252,21 +274,29 @@ function normalizeSummary(raw) {
     try {
       r = JSON.parse(raw);
     } catch {
-      throw new SummaryError("The model returned an unreadable summary.", "bad_output");
+      invalidSummary("summary is not valid JSON.");
     }
   }
-  validateSummaryShape(r);
+  if (!isObj(r)) invalidSummary("summary must be an object.");
+  if (!str(r.overview, 1200)) invalidSummary("summary.overview must not be blank.");
+  for (const key of LIST_FIELDS) {
+    if (!Array.isArray(r[key])) invalidSummary(`summary.${key} must be an array.`);
+  }
 
   return {
-    overview: clip(r.overview, 1200),
-    topics: r.topics.slice(0, 8).map((t) => ({
-      topic: clip(t.topic, 100), summary: clip(t.summary, 600), outcome: clip(t.outcome, 300),
-    })),
-    decisions: r.decisions.slice(0, 10).map((d) => clip(d, 300)),
-    actionItems: r.actionItems.slice(0, 10).map((a) => ({
-      task: clip(a.task, 200), owner: clip(a.owner, 60), due: clip(a.due, 60),
-    })),
-    openQuestions: r.openQuestions.slice(0, 8).map((q) => clip(q, 300)),
+    overview: str(r.overview, 1200),
+    topics: r.topics
+      .filter(isObj)
+      .map((t) => ({ topic: str(t.topic, 100), summary: str(t.summary, 600), outcome: str(t.outcome, 300) }))
+      .filter((t) => t.topic && t.summary) // a topic needs a name and a summary
+      .slice(0, 8),
+    decisions: r.decisions.map((d) => str(d, 300)).filter(Boolean).slice(0, 10),
+    actionItems: r.actionItems
+      .filter(isObj)
+      .map((a) => ({ task: str(a.task, 200), owner: str(a.owner, 60), due: str(a.due, 60) }))
+      .filter((a) => a.task) // owner and due are optional, the task is not
+      .slice(0, 10),
+    openQuestions: r.openQuestions.map((q) => str(q, 300)).filter(Boolean).slice(0, 8),
   };
 }
 

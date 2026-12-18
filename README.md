@@ -20,6 +20,10 @@ configure.
   deleting a day's log.
 - `/help` displays the available commands, their options, and permission requirements.
 - `/health` reports Discord, log storage, and Ollama availability.
+- `/timezone` lets each member pick a time zone; `/log` then shows message
+  times in it (see [Time zones](#time-zones)).
+- A **Post to channel** button shares a private `/summary` or `/find` result
+  with the channel it came from.
 - Greets new members in an available text channel.
 
 Logs are stored on the machine running the bot. Keep the `logs/` directory on
@@ -58,7 +62,7 @@ needed to view channels, send messages, and attach files.
    SUMMARY_CHUNK_CHARS=12000
    OLLAMA_MAX_CONCURRENT=1
    SUMMARY_TIME_LIMIT_SECONDS=720
-   LOAD_RECENT_MESSAGES=false
+   LOAD_RECENT_MESSAGES=true
    LOAD_RECENT_DAYS=1
    LOAD_RECENT_MAX_PER_CHANNEL=2000
    ```
@@ -75,8 +79,10 @@ needed to view channels, send messages, and attach files.
    commands to one test server instead of globally. `CHANNEL_NAME` is optional
    and selects the preferred welcome channel.
 
-   To fill in messages sent while the bot was offline, set
-   `LOAD_RECENT_MESSAGES=true`. On startup the bot then reads the last
+   The recent message loader is on by default (`LOAD_RECENT_MESSAGES=true` in
+   `.env-sample`), so messages sent while the bot was offline are filled in. Set
+   it to `false` to turn it off; if the setting is left out of `.env`, it's off.
+   On startup the bot reads the last
    `LOAD_RECENT_DAYS` × 24 hours (default 1, up to 30) from every channel and active
    thread it can read, and adds any messages that aren't logged yet, in time
    order and without duplicates. `LOAD_RECENT_MAX_PER_CHANNEL` (default 2000)
@@ -95,9 +101,9 @@ needed to view channels, send messages, and attach files.
    npm run deploy
    ```
 
-   Run this again when slash-command definitions change. Leave `GUILD_ID` unset for a global deploy, 
-   which automatically removes matching server copies. For server-only testing, set `GUILD_ID` on a bot 
-   without overlapping global commands.
+   Run this again when slash-command definitions change. Leave `GUILD_ID` unset for a global deploy,
+   which also removes matching server copies so commands don't show twice. For quick testing, set
+   `GUILD_ID` to register the commands in one server only; run a normal deploy afterwards to clean up.
 
 5. Build and start the bot:
 
@@ -119,6 +125,7 @@ Do not commit `.env` or share your bot token. The repository ignores `.env` and
 | `/find` | Required `topic`; optional `channel` | Members with **Manage Messages** |
 | `/clearlog` | Required `date`; optional `channel` and `confirm` | Members with **Manage Server** |
 | `/health` | None | All server members |
+| `/timezone` | None (pick from a menu) | All server members |
 
 Dates can be `YYYY-MM-DD`, `today`, or `yesterday`, all in UTC. For `/log`, `/summary`, and `/ask`,
 provide `to` to select an inclusive range of up to seven days. If `channel` is
@@ -145,6 +152,16 @@ the recent message loader doesn't recognise them. Before starting the new
 version, either move the old `logs/` folder somewhere else to start fresh, or
 start the bot once with `LOAD_RECENT_MESSAGES=false`, so recent messages aren't
 logged twice.
+
+### Time zones
+
+Each member can run `/timezone` and pick their time zone from a menu. `/log`
+then shows each message's time in that zone, including the date change (for
+example, 03:42 UTC on Dec 17 shows as "December 16, 2026, 7:42 PM PST"). Members
+who haven't picked one see UTC. Logs are still stored in UTC, and the `date`
+options still mean UTC days, so in Pacific time a `/log date:today` can include
+messages from the previous local evening. Choices are saved in
+`data/timezones.json` (set `TIMEZONE_FILE` to change this).
 
 ### Asking about a log
 
@@ -181,7 +198,13 @@ messages from one channel aren't posted in another.
 
 ### Summarizing a log
 
-`/summary` uses structured output from a local Ollama server that supports JSON Schema. If a summary reply is incomplete or malformed, the bot retries once with corrective instructions. See the behavior and test results in the [Task #7 verification report](docs/LLM_RELIABILITY.md).
+`/summary` asks Ollama for structured JSON output, so it needs an Ollama
+version that supports JSON Schema. If a reply is unusable (not valid JSON, a
+blank overview, or a missing or non-list field), the bot retries once with
+corrective instructions, then shows a private "unreadable result" message. Bad
+entries inside the lists, such as a topic with no name, are dropped and the rest
+of the summary is kept. For how `/summary` and `/ask` handle failures, time
+limits and prompt injection, see [docs/LLM_RELIABILITY.md](./docs/LLM_RELIABILITY.md).
 
 ## Development and tests
 
@@ -218,11 +241,12 @@ with your `.env` file and a persistent volume for the logs:
 docker run -d --name archivebot --restart unless-stopped \
   --env-file .env \
   -v archivebot-logs:/app/logs \
+  -v archivebot-data:/app/data \
   ghcr.io/OWNER/REPOSITORY:latest
 ```
 
-The bot writes logs to `/app/logs` in the container, so keep that directory on
-persistent storage. Register the slash commands with `npm run deploy` (see
+The bot writes logs to `/app/logs` and members' time zone choices to `/app/data`
+in the container, so keep both directories on persistent storage. Register the slash commands with `npm run deploy` (see
 Setup) before the first start.
 
 For an overview of the application's modules and data flow, see
