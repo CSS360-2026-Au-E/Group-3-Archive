@@ -1,17 +1,17 @@
 
-> archivebot@1.0.0 test
+> archivebot@2.1.0 test
 > mocha -r esbuild-runner/register ./tests/*.spec.js --exit --no-color
 
 
 
   /ask command
-Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
 [slash] Received /ask
     ✔ registers /ask and replies privately with a dated source from the selected channel
-Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
 [slash] Received /ask
     ✔ rejects an invalid date before calling Ollama
-Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
 [slash] Received /ask
 [slash] Received /ask
 [slash] Received /ask
@@ -25,6 +25,7 @@ Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
     ✔ accepts small variations in the model's reply
     ✔ puts the model's reply in the error details, not the user's message
     ✔ rejects invented message references
+    ✔ retries in JSON mode with the original prompt and still accepts legacy source IDs
 
   Settings (config.js)
     getConfig
@@ -51,7 +52,7 @@ Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
     ✔ leaves plain dates, words and typos as typed
 
   Date suggestions: autocomplete replies
-Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
     ✔ suggests logged days with message counts, closest first
 [slash] Received /log
     ✔ /log accepts a suggestion's label as the date
@@ -59,12 +60,38 @@ Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
     ✔ suggests nothing for a channel the user can't see
     ✔ turns on suggestions for every date option
 
+  Discord command deployment
+    ✔ deploys globally, then removes matching server slash commands
+    ✔ deploys to one server when GUILD_ID is set, without touching anything else
+    ✔ carries on if a server copy was already deleted
+
+  /find pages (embeds.findPages)
+    ✔ puts at most 15 dates on a page and drops none
+    ✔ starts a new page before the embed gets too long
+    ✔ shows the page number in the footer only when there's more than one page
+
+  /find page buttons
+    ✔ has no page buttons when everything fits on one page
+    ✔ shows Newer (disabled) and Older on the first page
+    ✔ moves to the next page in place, and disables Older on the last page
+    ✔ goes back with Newer
+    ✔ says the results expired after 15 minutes
+    ✔ doesn't show someone else's results
+    ✔ leaves out channels the user can no longer see
+    ✔ explains when the user can't see any of the channels any more
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+    ✔ is routed from the interaction handler
+
+  /find pages with Post to channel
+    ✔ shows page buttons and Post to channel together for one channel
+    ✔ keeps the page buttons after posting
+
   /find with spaces in channel names
     ✔ finds messages in a thread and a voice channel
 
   /find reply (embeds.findResultsEmbed)
     ✔ lists each date with a sample and escapes Markdown in it
-    ✔ shows at most 15 dates and says so
+    ✔ shows at most 15 dates per page and says which page
 
   Log format (logFormat.js)
     formatMessage
@@ -95,9 +122,13 @@ Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
       ✔ skips duplicates within the new messages
       ✔ creates the text for a new file
 
+  log author names after the discord.js update
+    ✔ keeps the #0 in names, the same as logs written by discord.js 14.5
+    ✔ doesn't log a message twice when an older log already has it
+
   Logging smoke test
-Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-FTQvX9 (per channel, one file per day)
-    ✔ should log a Discord message and retrieve it (78ms)
+Message logger on: C:\Users\username\AppData\Local\Temp\archivebot-smoke-OMmPV8 (per channel, one file per day)
+    ✔ should log a Discord message and retrieve it (68ms)
     ✔ should retrieve a date range and clear a log
 
   /find text search (logSearch.js)
@@ -146,8 +177,8 @@ Message logger on: C:\Users\ethan\AppData\Local\Temp\archivebot-smoke-FTQvX9 (pe
     ✔ returns every date in a range, including both endpoints
 
   UTC message logger
-Message logger on: C:\Users\ethan\AppData\Local\Temp\utc-logger-l5iqE8 (all channels, one file per day)
-    ✔ writes a message to the UTC date file with a UTC timestamp (120ms)
+Message logger on: C:\Users\username\AppData\Local\Temp\utc-logger-AHFR1t (all channels, one file per day)
+    ✔ writes a message to the UTC date file with a UTC timestamp (115ms)
 
   Recent message loader (recentLoader.js)
     readLoaderSettings
@@ -171,12 +202,58 @@ Message logger on: C:\Users\ethan\AppData\Local\Temp\utc-logger-l5iqE8 (all chan
       ✔ does nothing when turned off
       ✔ runs once when the bot is ready when turned on
 
+  Post to channel button
+    ✔ builds a button that points at the source channel
+    ✔ only treats share buttons as share buttons
+    ✔ posts the same embed to the source channel without pinging anyone
+    ✔ disables the button after posting so it can't be posted twice
+    ✔ refuses when the user can't send messages in the channel
+    ✔ refuses when the bot is missing Embed Links
+    ✔ uses Send Messages in Threads for threads
+    ✔ explains when the channel was deleted
+[share] Posting to #demo failed: Missing Access
+    ✔ puts the button back and explains when posting fails
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+    ✔ is routed from the interaction handler
+
+  /find share eligibility
+    ✔ shares when every match is in one channel
+    ✔ doesn't share when matches span several channels
+    ✔ doesn't share when two channels have the same name
+
   /help command
-Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
 [slash] Received /help
     ✔ replies privately when invoked in a server
     ✔ lists every registered command with usage and option descriptions
     ✔ is available without a command-specific permission requirement
+
+  /health command
+    ✔ is registered and available without a command-specific permission
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+[slash] Received /health
+    ✔ checks Discord, log storage and Ollama and replies privately
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+[slash] Received /health
+[health] Log storage check failed: EACCES: permission denied
+    ✔ reports log storage that can't be written
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+[slash] Received /health
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+[slash] Received /health
+    ✔ matches the model's full name, treating no tag as :latest
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+[slash] Received /health
+    ✔ reports Ollama as unavailable when it can't be reached
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+[slash] Received /health
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+[slash] Received /health
+    ✔ warns about a slow or not-yet-measured Discord connection
+
+  Log storage check (logStore.checkStorage)
+    ✔ creates a missing logs folder and passes
+    ✔ fails when the logs folder can't be created
 
   Slash command error messages
     ✔ shows invalid input without a generic failure
@@ -197,6 +274,7 @@ Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
     ✔ sends nothing when Discord's 15-minute reply window has passed
 
   Summarizer (summarizer.js)
+    ✔ sends the summary schema to Ollama for each part and the merge
     chat
       ✔ sends the request to Ollama's /api/chat endpoint
     error kinds
@@ -204,22 +282,66 @@ Slash commands on: /log, /clearlog, /summary, /ask, /find, /help
       ✔ reports "timeout" when the model takes too long
       ✔ reports "http" when the model isn't pulled (HTTP 404)
       ✔ reports "bad_output" when the reply is empty
+      ✔ reports "bad_output" when the reply content isn't text
       ✔ reports "bad_output" when the reply isn't JSON
       ✔ reports "config" without calling Ollama when OLLAMA_MODEL is missing
       ✔ puts the model name in the details of a 404 error, not the user message
       ✔ retries once after an unreadable reply
+    response validation
+      ✔ returns a user-facing error after two attempts with an empty object
+      ✔ returns a user-facing error after two attempts with an array instead of an object
+      ✔ returns a user-facing error after two attempts with a missing required list
+      ✔ returns a user-facing error after two attempts with a blank overview
+      ✔ returns a user-facing error after two attempts with a numeric overview
+      ✔ returns a user-facing error after two attempts with a non-array list
+      ✔ drops a malformed topic after a valid topic and keeps the rest in one attempt
+      ✔ drops a topic with a blank description and keeps the rest in one attempt
+      ✔ drops an action item with a blank task and keeps the rest in one attempt
+      ✔ drops a non-string decision and keeps the rest in one attempt
+      ✔ drops a blank question and keeps the rest in one attempt
+      ✔ fills in missing optional fields of an entry
+      ✔ accepts empty lists and trims the overview in one attempt
+      ✔ keeps empty outcome, owner and due strings
+      ✔ adds corrective instructions without copying the rejected response or changing the transcript
+      ✔ retries the merge using the same valid part summaries
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+[slash] Received /summary
+[slash] /summary: bad_output - The model returned an unreadable summary. (summary.topics must be an array.)
+      ✔ edits the deferred slash command reply with a safe error after an invalid retry
     time limit
       ✔ stops before calling Ollama if the deadline has passed
-      ✔ doesn't start another part once the deadline is reached (156ms)
+      ✔ doesn't start another part once the deadline is reached (158ms)
       ✔ never lets one model call run past the deadline
+      ✔ uses the remaining time for a corrective retry
+      ✔ doesn't retry an invalid reply when the deadline's safety margin is reached
     one summary at a time
       ✔ reports "busy" while another summary is using the model, then works again
       ✔ allows more at once when OLLAMA_MAX_CONCURRENT is raised
       ✔ frees the slot when a summary fails
+      ✔ holds the shared slot during a corrective retry and releases it when the retry fails
     reading the log
       ✔ reads messages from channels with spaces in their names
       ✔ leaves bot messages out of what the model sees
 
+  Time zones: showing logs
+    ✔ converts UTC timestamps into Pacific time, including the date change
+    ✔ formats entries with bold names and local times
+    ✔ keeps multi-line messages and marks bots
+    ✔ escapes formatting in names and messages
+    ✔ shows lines from before the UTC switch as written
+    ✔ has no bold or escaping in plain mode (for .txt files)
 
-  138 passing (789ms)
+  Time zones: saved preferences and /timezone
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+    ✔ uses UTC until a time zone is picked, then saves it
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+    ✔ won't let someone use another user's menu
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+    ✔ rejects a time zone that doesn't exist
+Slash commands on: /log, /clearlog, /summary, /ask, /find, /help, /health, /timezone
+[slash] Received /log
+    ✔ /log shows times in the saved time zone without pinging anyone
+
+
+  211 passing (682ms)
 

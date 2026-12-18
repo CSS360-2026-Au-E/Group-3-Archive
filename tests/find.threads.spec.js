@@ -63,6 +63,6 @@ describe("/find reply (embeds.findResultsEmbed)", function () {
     const dates = Array.from({ length: 20 }, (_, i) => day(`2026-11-${String(i + 1).padStart(2, "0")}`));
     const embed = findResultsEmbed({ topic: "ollama", totalHits: 20, daysSearched: 20, dates }, "2 channel(s)");
     assert.strictEqual(embed.description.split("\n\n").length, FIND_MAX_DATES);
-    assert.match(embed.footer.text, /showing the newest 15/);
+    assert.match(embed.footer.text, /Page 1 of 2/);
   });
 });

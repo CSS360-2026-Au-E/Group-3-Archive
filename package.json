@@ -1,6 +1,6 @@
 {
   "name": "archivebot",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "description": "This bot archives chat messages.",
   "scripts": {
     "build": "node build.js",
