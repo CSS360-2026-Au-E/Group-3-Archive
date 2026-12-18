@@ -136,7 +136,7 @@ describe("Date suggestions: autocomplete replies", function () {
       deferReply: async () => {},
       editReply: async (reply) => replies.push(reply),
     });
-    assert.match(replies[0], /Log for #general on 2026-11-17 \(2 message\(s\)\)/);
+    assert.match(replies[0].content, /Log for #general on 2026-11-17 \(2 message\(s\)\)/);
   });
 
   it("works for /clearlog too", async function () {

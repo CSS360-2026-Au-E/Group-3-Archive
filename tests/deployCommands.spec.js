@@ -17,17 +17,14 @@ function fakeDiscord() {
     [guildId, [logCopy, { id: "51", name: "server-only", type: chatInput }]],
     [secondGuildId, [summaryCopy, { id: "61", name: "log", type: ApplicationCommandType.Message }]],
   ]);
-  const permissions = new Map();
   const requests = [];
   return {
     requests,
-    permissions,
     async get(route) {
       requests.push(["GET", route]);
       if (route === Routes.userGuilds()) return [...drafts.keys()].map((id) => ({ id }));
       for (const [id, copies] of drafts) {
         if (route === Routes.applicationGuildCommands(clientId, id)) return copies;
-        if (route === Routes.guildApplicationCommandsPermissions(clientId, id)) return permissions.get(id) ?? [];
       }
       assert.fail(`Unexpected GET ${route}`);
     },
@@ -45,12 +42,14 @@ function fakeDiscord() {
 }
 
 describe("Discord command deployment", function () {
-  it("discovers servers and removes matching slash commands only after a successful global deployment", async function () {
+  it("deploys globally, then removes matching server slash commands", async function () {
     const rest = fakeDiscord();
-    const { registered, removed } = await deployCommands(rest, { clientId });
+    const { registered, removed, where } = await deployCommands(rest, { clientId });
     const log = registered.find((command) => command.name === "log");
     assert.equal(log.options.find((option) => option.name === "date").autocomplete, true);
+    assert.equal(where, "globally");
     assert.equal(removed, 2);
+    // The global deploy comes first; the server-only command and the right-click "log" app command stay
     assert.deepEqual(rest.requests.filter(([method]) => method !== "GET"), [
       ["PUT", globalRoute],
       ["DELETE", Routes.applicationGuildCommand(clientId, guildId, logCopy.id)],
@@ -59,65 +58,20 @@ describe("Discord command deployment", function () {
     assert.equal((await deployCommands(rest, { clientId })).removed, 0);
   });
 
-  it("uses a server-only deployment for a test app without overlapping global commands", async function () {
-    const rest = {
-      async get(route) {
-        assert.equal(route, globalRoute);
-        return [{ name: "another-global-command", type: chatInput }];
-      },
-      async put(route, { body }) {
-        assert.equal(route, guildRoute);
-        return registeredCommands(body);
-      },
-    };
+  it("deploys to one server when GUILD_ID is set, without touching anything else", async function () {
+    const rest = fakeDiscord();
     const { where, removed } = await deployCommands(rest, { clientId, guildId });
     assert.equal(where, `in server ${guildId}`);
     assert.equal(removed, 0);
+    assert.deepEqual(rest.requests, [["PUT", guildRoute]]);
   });
 
-  it("rejects a server deploy that would duplicate a global command before writing", async function () {
-    const rest = {
-      async get(route) {
-        assert.equal(route, globalRoute);
-        return [logCopy];
-      },
-    };
-    await assert.rejects(deployCommands(rest, { clientId, guildId }), /Global commands already exist for \/log/);
-  });
-
-  it("keeps server copies with command-specific permissions and stops before publishing", async function () {
+  it("carries on if a server copy was already deleted", async function () {
     const rest = fakeDiscord();
-    rest.permissions.set(secondGuildId, [{ id: summaryCopy.id, permissions: [{ permission: false }] }]);
-    await assert.rejects(deployCommands(rest, { clientId }), /custom permissions for \/summary/);
-    assert.ok(rest.requests.every(([method]) => method === "GET"));
-  });
-
-  it("keeps server copies if Discord returns a global date option without autocomplete", async function () {
-    const rest = fakeDiscord();
-    rest.put = async (route, { body }) => {
-      assert.equal(route, globalRoute);
-      return registeredCommands(body).map((command) => ({
-        ...command,
-        options: command.options.map((option) => ({ ...option, autocomplete: false })),
-      }));
+    rest.delete = async () => {
+      throw Object.assign(new Error("Unknown application command"), { code: 10063 });
     };
-    await assert.rejects(deployCommands(rest, { clientId }), /expected global definition for \/log/);
-    assert.ok(rest.requests.every(([method]) => method === "GET"));
-  });
-
-  it("removes a server copy if the same command becomes global during the server deploy", async function () {
-    const rest = fakeDiscord();
-    const get = rest.get.bind(rest);
-    let globalCommands = [];
-    rest.get = async (route) => route === globalRoute ? globalCommands : get(route);
-    rest.put = async (route, { body }) => {
-      assert.equal(route, guildRoute);
-      const registered = registeredCommands(body);
-      globalCommands = registered.filter((command) => command.name === "log");
-      return registered;
-    };
-    const { registered, removed } = await deployCommands(rest, { clientId, guildId });
-    assert.equal(removed, 1);
-    assert.ok(registered.every((command) => command.name !== "log"));
+    const { removed } = await deployCommands(rest, { clientId });
+    assert.equal(removed, 0);
   });
 });

@@ -1,7 +1,9 @@
-// /timezone - choose and save your preferred timezone
+// /timezone - choose the time zone /log shows message times in (UTC by default)
 
-const { SlashCommandBuilder, ActionRowBuilder, SelectMenuBuilder } = require("discord.js");
-const { getTimezone, isValidTimezone, setTimezone } = require("../timezoneStore");
+const { SlashCommandBuilder, ActionRowBuilder, StringSelectMenuBuilder } = require("discord.js");
+const { getTimezone, isValidTimezone, setTimezone } = require("./helpers/timezones");
+
+const MENU_PREFIX = "timezone_select_"; // + the user's id, so only they can use their menu
 
 const data = new SlashCommandBuilder()
   .setName("timezone")
@@ -24,54 +26,35 @@ const timezoneOptions = [
 ];
 
 async function execute(interaction) {
-  const menu = new SelectMenuBuilder()
-    .setCustomId(`timezone_select_${interaction.user.id}`)
+  const current = getTimezone(interaction.user.id);
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(`${MENU_PREFIX}${interaction.user.id}`)
     .setPlaceholder("Choose your timezone")
-    .addOptions(
-      timezoneOptions.map((option) => ({
-        ...option,
-        default: option.value === getTimezone(interaction.user.id),
-      }))
-    );
-
-  const row = new ActionRowBuilder().addComponents(menu);
+    .addOptions(timezoneOptions.map((option) => ({ ...option, default: option.value === current })));
 
   return interaction.editReply({
-    content: `Your current timezone is **${getTimezone(interaction.user.id)}**. Choose a new timezone below:`,
-    components: [row],
+    content: `Your current timezone is **${current}**. Choose a new timezone below:`,
+    components: [new ActionRowBuilder().addComponents(menu)],
   });
 }
 
 function isTimezoneSelectMenu(interaction) {
-  return interaction.isStringSelectMenu?.() &&
-    interaction.customId.startsWith("timezone_select_");
+  return Boolean(interaction.isStringSelectMenu?.() && interaction.customId?.startsWith(MENU_PREFIX));
 }
 
+/** Save the time zone picked from the menu. */
 async function handleSelectMenu(interaction) {
-  const ownerId = interaction.customId.replace("timezone_select_", "");
-
-  if (interaction.user.id !== ownerId) {
-    return interaction.reply({
-      content: "This timezone menu belongs to another user.",
-      ephemeral: true,
-    });
+  if (interaction.user.id !== interaction.customId.slice(MENU_PREFIX.length)) {
+    return interaction.reply({ content: "This timezone menu belongs to another user.", ephemeral: true });
   }
 
   const timezone = interaction.values[0];
-
   if (!isValidTimezone(timezone)) {
-    return interaction.reply({
-      content: "Invalid timezone selection.",
-      ephemeral: true,
-    });
+    return interaction.reply({ content: "Invalid timezone selection.", ephemeral: true });
   }
 
   setTimezone(interaction.user.id, timezone);
-
-  return interaction.update({
-    content: `Your timezone has been set to **${timezone}**.`,
-    components: [],
-  });
+  return interaction.update({ content: `Your timezone has been set to **${timezone}**.`, components: [] });
 }
 
 module.exports = { data, execute, isTimezoneSelectMenu, handleSelectMenu };

@@ -65,15 +65,15 @@ async function execute(interaction, store) {
 
   // Only results with more than one page need to be kept for the page buttons
   const searched = channels.map((ch) => ({ id: ch.id, name: ch.name }));
-  const id =
-    findPages(result).length > 1 ? saveResult({ result, scope, channels: searched, userId: interaction.user.id }) : null;
+  const pages = findPages(result);
+  const id = pages.length > 1 ? saveResult({ result, scope, channels: searched, userId: interaction.user.id }) : null;
 
-  return interaction.editReply(findReply(result, scope, searched, id, 0));
+  return interaction.editReply(findReply(result, scope, searched, id, 0, pages));
 }
 
 // The embed and buttons for one page of results
-function findReply(result, scope, channels, id, page) {
-  const pageCount = findPages(result).length;
+function findReply(result, scope, channels, id, page, pages = findPages(result)) {
+  const pageCount = pages.length;
   const index = Math.min(Math.max(page, 0), pageCount - 1);
   const source = shareableChannel(result, channels);
 
@@ -96,7 +96,7 @@ function findReply(result, scope, channels, id, page) {
 
   return {
     content: "",
-    embeds: [new EmbedBuilder(findResultsEmbed(result, scope, index))],
+    embeds: [new EmbedBuilder(findResultsEmbed(result, scope, index, pages))],
     components: buttons.length ? [new ActionRowBuilder().addComponents(buttons)] : [],
     allowedMentions: { parse: [] },
   };
@@ -179,4 +179,4 @@ module.exports = {
   handleFindPageButton,
   savedResults, // for tests
   RESULT_TTL_MS,
-};
+};

@@ -133,12 +133,12 @@ function findPages(result) {
  * Turn a logStore.searchLogs() result into embed data for one page.
  *   scope - where was searched, for the footer: "#general" or "5 channel(s)"
  *   page  - which page to show, starting at 0 (kept within range)
+ *   pages - findPages(result), if the caller already has it
  *
  * One entry per date, newest first. When there's more than one page, the
  * footer says which page this is, and /find adds buttons to move between them.
  */
-function findResultsEmbed(result, scope, page = 0) {
-  const pages = findPages(result);
+function findResultsEmbed(result, scope, page = 0, pages = findPages(result)) {
   const index = Math.min(Math.max(page, 0), pages.length - 1);
   const pageNote = pages.length > 1
   ? ` · Page ${index + 1} of ${pages.length} (showing the newest ${pages[0].length} dates first)`
